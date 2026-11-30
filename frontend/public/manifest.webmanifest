@@ -1,0 +1,17 @@
+{
+  "name": "FireGuard Nexus",
+  "short_name": "FireGuard",
+  "description": "Forest-fire early-warning command center & phone sensor node for Nepal",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0A0C10",
+  "theme_color": "#FF5A1F",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

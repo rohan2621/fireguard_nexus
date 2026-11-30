@@ -1,0 +1,16 @@
+.venv/
+backend/.venv/
+frontend/node_modules/
+frontend/dist/
+__pycache__/
+*.py[cod]
+*.db
+*.sqlite*
+.env
+backend/.env
+frontend/.env
+backend/data/
+backend/weights/
+.pytest_cache/
+backend/.pytest_cache/
+*.tsbuildinfo
