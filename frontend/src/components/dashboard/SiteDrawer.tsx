@@ -3,7 +3,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-  AlertCircle,
   Droplets,
   Flame,
   History,
@@ -30,6 +29,7 @@ import {
   RiskBadge,
   Skeleton,
   SourceBadge,
+  cn,
 } from "@/components/ui/Primitives";
 import { useAppStore } from "@/store/useAppStore";
 
@@ -40,9 +40,9 @@ function RiskGauge({ score, level }: { score: number; level: Site["current_risk_
   const color = RISK_COLORS[level];
 
   return (
-    <div className="relative flex h-24 w-24 items-center justify-center">
+    <div className="relative flex h-24 w-24 shrink-0 items-center justify-center">
       <svg className="h-24 w-24 -rotate-90" viewBox="0 0 96 96">
-        <circle cx="48" cy="48" r={radius} stroke="rgba(255,255,255,0.08)" strokeWidth="8" fill="none" />
+        <circle cx="48" cy="48" r={radius} stroke="var(--fg-border)" strokeWidth="8" fill="none" />
         <circle
           cx="48"
           cy="48"
@@ -109,22 +109,26 @@ export function SiteDrawer({
 
   const latestReading = history?.[history.length - 1];
   const [showFullHistory, setShowFullHistory] = React.useState(false);
+  const callBarOpen = useAppStore((s) => s.callBarOpen);
 
   return (
     <AnimatePresence>
       {site && (
         <motion.aside
-          initial={{ x: 400, opacity: 0 }}
+          initial={{ x: 420, opacity: 0 }}
           animate={{ x: 0, opacity: 1 }}
-          exit={{ x: 400, opacity: 0 }}
+          exit={{ x: 420, opacity: 0 }}
           transition={{ duration: 0.22 }}
-          className="glass-panel fixed right-3 top-16 bottom-16 z-20 flex w-[92vw] sm:w-[390px] flex-col overflow-hidden shadow-2xl"
+          className={cn(
+            "glass-panel fixed top-20 bottom-20 z-20 flex w-[92vw] sm:w-[400px] flex-col overflow-hidden",
+            callBarOpen ? "right-4 lg:right-[332px]" : "right-4"
+          )}
         >
           {/* Header */}
-          <div className="flex items-start justify-between gap-2 border-b border-fgborder p-4">
+          <div className="flex items-start justify-between gap-3 border-b border-fgborder p-5">
             <div className="min-w-0">
-              <h2 className="truncate text-sm font-bold text-fgtext">{site.name}</h2>
-              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-fgmuted font-mono-num">
+              <h2 className="truncate text-base font-semibold tracking-tight text-fgtext">{site.name}</h2>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-fgmuted font-mono-num">
                 <span>{site.district}</span>
                 <span>•</span>
                 <span>
@@ -136,80 +140,80 @@ export function SiteDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close drawer"
-              className="focus-ring rounded-ctrl p-1.5 text-fgmuted hover:bg-elevated hover:text-fgtext"
+              className="focus-ring rounded-xl p-1.5 text-fgmuted hover:bg-elevated hover:text-fgtext"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
           {/* Body */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 overflow-y-auto p-5 space-y-5">
             {/* Risk Gauge & Badges */}
-            <div className="flex items-center gap-4 rounded-card border border-fgborder bg-surface/70 p-3">
+            <div className="flex items-center gap-4 rounded-2xl border border-fgborder bg-surface p-4">
               <RiskGauge score={risk?.score ?? site.current_risk_score} level={risk?.level ?? site.current_risk_level} />
-              <div className="flex-1 space-y-2">
+              <div className="flex-1 space-y-2.5">
                 <RiskBadge level={risk?.level ?? site.current_risk_level} />
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <SourceBadge source={risk?.source ?? site.current_source} />
-                  <span className="rounded-[6px] border border-fgborder bg-elevated px-1.5 py-0.5 text-[10px] font-mono-num text-fgmuted">
+                  <span className="rounded-md border border-fgborder bg-elevated px-2 py-0.5 text-[10px] font-mono-num text-fgmuted">
                     {t("drawer.modelLabel")}: {risk?.model ?? "rules-v1"}
                   </span>
                 </div>
                 <div className="text-[11px] text-fgmuted">
-                  Mode: <span className="font-mono-num text-fgtext uppercase">{site.data_mode}</span> • Elev:{" "}
-                  <span className="font-mono-num text-fgtext">{site.elevation_m}m</span>
+                  Mode: <span className="font-mono-num font-semibold text-fgtext uppercase">{site.data_mode}</span> • Elev:{" "}
+                  <span className="font-mono-num font-semibold text-fgtext">{site.elevation_m}m</span>
                 </div>
               </div>
             </div>
 
             {/* Live Reading Tiles */}
-            <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-ctrl border border-fgborder bg-surface/65 p-2.5">
-                <div className="flex items-center gap-1 text-[10px] text-fgmuted">
-                  <Thermometer className="h-3 w-3 text-accent" />
-                  <span>{t("drawer.temperature")}</span>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="rounded-xl border border-fgborder bg-surface p-3">
+                <div className="flex items-center gap-1.5 text-[11px] text-fgmuted">
+                  <Thermometer className="h-3.5 w-3.5 text-accent" />
+                  <span>Temp</span>
                 </div>
-                <div className="mt-1 text-base font-bold font-mono-num text-fgtext">
+                <div className="mt-1.5 text-base font-bold font-mono-num text-fgtext">
                   {latestReading ? `${latestReading.temperature_c}°C` : "--"}
                 </div>
               </div>
-              <div className="rounded-ctrl border border-fgborder bg-surface/65 p-2.5">
-                <div className="flex items-center gap-1 text-[10px] text-fgmuted">
-                  <Droplets className="h-3 w-3 text-sky-400" />
-                  <span>{t("drawer.humidity")}</span>
+              <div className="rounded-xl border border-fgborder bg-surface p-3">
+                <div className="flex items-center gap-1.5 text-[11px] text-fgmuted">
+                  <Droplets className="h-3.5 w-3.5 text-sky-500" />
+                  <span>Humidity</span>
                 </div>
-                <div className="mt-1 text-base font-bold font-mono-num text-fgtext">
+                <div className="mt-1.5 text-base font-bold font-mono-num text-fgtext">
                   {latestReading ? `${latestReading.humidity_pct}%` : "--"}
                 </div>
               </div>
-              <div className="rounded-ctrl border border-fgborder bg-surface/65 p-2.5">
-                <div className="flex items-center gap-1 text-[10px] text-fgmuted">
-                  <Wind className="h-3 w-3 text-emerald-400" />
-                  <span>{t("drawer.windSpeed")}</span>
+              <div className="rounded-xl border border-fgborder bg-surface p-3">
+                <div className="flex items-center gap-1.5 text-[11px] text-fgmuted">
+                  <Wind className="h-3.5 w-3.5 text-emerald-500" />
+                  <span>Wind</span>
                 </div>
-                <div className="mt-1 text-base font-bold font-mono-num text-fgtext">
+                <div className="mt-1.5 text-base font-bold font-mono-num text-fgtext">
                   {latestReading ? `${latestReading.wind_speed_ms} m/s` : "--"}
                 </div>
               </div>
             </div>
 
             {/* Why this score */}
-            <div className="rounded-card border border-fgborder bg-surface/65 p-3">
-              <div className="mb-2 text-xs font-semibold text-fgtext">{t("drawer.whyThisScore")}</div>
+            <div className="rounded-2xl border border-fgborder bg-surface p-4">
+              <div className="mb-3 text-xs font-semibold text-fgtext">{t("drawer.whyThisScore")}</div>
               {riskLoading ? (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <Skeleton className="h-4 w-full" />
                   <Skeleton className="h-4 w-4/5" />
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   {(risk?.factors ?? []).map((f) => {
                     const pct = Math.min(100, Math.max(4, (f.contribution / 25) * 100));
                     return (
                       <div key={f.name} className="text-[11px]">
                         <div className="flex justify-between font-mono-num">
                           <span className="text-fgmuted">{f.name}</span>
-                          <span className="text-fgtext">
+                          <span className="font-medium text-fgtext">
                             {String(f.value)} (+{f.contribution})
                           </span>
                         </div>
@@ -227,13 +231,13 @@ export function SiteDrawer({
             </div>
 
             {/* 24h Trend Chart */}
-            <div className="rounded-card border border-fgborder bg-surface/65 p-3">
-              <div className="mb-2 flex items-center justify-between text-xs font-semibold text-fgtext">
+            <div className="rounded-2xl border border-fgborder bg-surface p-4">
+              <div className="mb-3 flex items-center justify-between text-xs font-semibold text-fgtext">
                 <span>{t("drawer.history24h")}</span>
                 <button
                   type="button"
                   onClick={() => setShowFullHistory(!showFullHistory)}
-                  className="inline-flex items-center gap-1 text-[11px] font-normal text-accent hover:underline"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-accent hover:underline"
                 >
                   <History className="h-3 w-3" />
                   {t("drawer.viewHistory")}
@@ -245,7 +249,13 @@ export function SiteDrawer({
                     <XAxis dataKey="ts" hide />
                     <YAxis hide domain={["auto", "auto"]} />
                     <Tooltip
-                      contentStyle={{ background: "#11141A", border: "1px solid rgba(255,255,255,0.1)", fontSize: 11 }}
+                      contentStyle={{
+                        background: "var(--fg-surface)",
+                        border: "1px solid var(--fg-border)",
+                        borderRadius: "10px",
+                        fontSize: 11,
+                        color: "var(--fg-text)",
+                      }}
                       labelFormatter={(v) => new Date(String(v)).toLocaleTimeString()}
                     />
                     <Area
@@ -253,22 +263,22 @@ export function SiteDrawer({
                       dataKey="temperature_c"
                       name="Temp °C"
                       stroke="#FF5A1F"
-                      fill="rgba(255,90,31,0.18)"
+                      fill="rgba(255,90,31,0.16)"
                       strokeWidth={2}
                     />
                     <Area
                       type="monotone"
                       dataKey="humidity_pct"
                       name="RH %"
-                      stroke="#38BDF8"
-                      fill="rgba(56,189,248,0.12)"
+                      stroke="#0284C7"
+                      fill="rgba(2,132,199,0.12)"
                       strokeWidth={1.5}
                     />
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
               {showFullHistory && history && (
-                <div className="mt-2 max-h-28 overflow-y-auto text-[10px] font-mono-num text-fgmuted space-y-1">
+                <div className="mt-3 max-h-28 overflow-y-auto text-[10px] font-mono-num text-fgmuted space-y-1">
                   {history.slice(-8).reverse().map((h) => (
                     <div key={h.id} className="flex justify-between">
                       <span>{new Date(h.ts).toLocaleTimeString()}</span>
@@ -283,19 +293,25 @@ export function SiteDrawer({
 
             {/* 48h Forecast */}
             {forecast && forecast.forecast_48h.length > 0 && (
-              <div className="rounded-card border border-fgborder bg-surface/65 p-3">
-                <div className="mb-2 text-xs font-semibold text-fgtext">{t("drawer.forecast48h")}</div>
+              <div className="rounded-2xl border border-fgborder bg-surface p-4">
+                <div className="mb-3 text-xs font-semibold text-fgtext">{t("drawer.forecast48h")}</div>
                 <div className="h-24 w-full">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={forecast.forecast_48h.slice(0, 16)}>
                       <XAxis dataKey="time" hide />
                       <YAxis hide />
                       <Tooltip
-                        contentStyle={{ background: "#11141A", border: "1px solid rgba(255,255,255,0.1)", fontSize: 11 }}
+                        contentStyle={{
+                          background: "var(--fg-surface)",
+                          border: "1px solid var(--fg-border)",
+                          borderRadius: "10px",
+                          fontSize: 11,
+                          color: "var(--fg-text)",
+                        }}
                         labelFormatter={(v) => new Date(String(v)).toLocaleString()}
                       />
                       <Line type="monotone" dataKey="temperature_c" name="Temp °C" stroke="#F97316" dot={false} strokeWidth={2} />
-                      <Line type="monotone" dataKey="humidity_pct" name="RH %" stroke="#22C55E" dot={false} strokeWidth={1.5} />
+                      <Line type="monotone" dataKey="humidity_pct" name="RH %" stroke="#16A34A" dot={false} strokeWidth={1.5} />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
@@ -303,16 +319,16 @@ export function SiteDrawer({
             )}
 
             {/* Nearest Authorities */}
-            <div className="rounded-card border border-fgborder bg-surface/65 p-3">
-              <div className="mb-2 text-xs font-semibold text-fgtext">{t("drawer.nearestAuthorities")}</div>
-              <div className="space-y-2">
+            <div className="rounded-2xl border border-fgborder bg-surface p-4">
+              <div className="mb-3 text-xs font-semibold text-fgtext">{t("drawer.nearestAuthorities")}</div>
+              <div className="space-y-2.5">
                 {nearestAuthorities.map((a) => (
-                  <div key={a.id} className="flex items-center justify-between text-[11px]">
+                  <div key={a.id} className="flex items-center justify-between text-xs">
                     <div className="min-w-0">
                       <div className="truncate font-medium text-fgtext">{a.name}</div>
-                      <div className="font-mono-num text-fgmuted">{a.phone}</div>
+                      <div className="font-mono-num text-[11px] text-fgmuted">{a.phone}</div>
                     </div>
-                    <span className="shrink-0 rounded bg-elevated px-2 py-0.5 font-mono-num text-fgtext">
+                    <span className="shrink-0 rounded-lg bg-elevated px-2.5 py-1 font-mono-num text-[11px] font-medium text-fgtext">
                       {a.distanceKm.toFixed(1)} km
                     </span>
                   </div>
@@ -322,11 +338,11 @@ export function SiteDrawer({
           </div>
 
           {/* Actions Footer */}
-          <div className="grid grid-cols-2 gap-2 border-t border-fgborder p-3 bg-surface/90">
+          <div className="grid grid-cols-2 gap-3 border-t border-fgborder p-4 bg-surface/95">
             <button
               type="button"
               onClick={() => onSimulateSpread(site)}
-              className="focus-ring inline-flex items-center justify-center gap-1.5 rounded-ctrl border border-fgborder bg-elevated px-3 py-2 text-xs font-semibold text-fgtext hover:border-accent/50 transition-colors"
+              className="focus-ring inline-flex items-center justify-center gap-1.5 rounded-xl border border-fgborder bg-elevated px-3.5 py-2.5 text-xs font-semibold text-fgtext hover:border-accent/50 transition-colors"
             >
               <Flame className="h-3.5 w-3.5 text-accent" />
               {t("drawer.simulateSpread")}
@@ -334,7 +350,7 @@ export function SiteDrawer({
             <button
               type="button"
               onClick={() => onSendTestAlert(site)}
-              className="focus-ring inline-flex items-center justify-center gap-1.5 rounded-ctrl bg-accent px-3 py-2 text-xs font-semibold text-white hover:bg-accent-hover shadow-accentGlow transition-colors"
+              className="focus-ring inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-accent-hover shadow-accentGlow transition-colors"
             >
               <PhoneCall className="h-3.5 w-3.5" />
               {t("drawer.sendTestAlert")}

@@ -1,10 +1,21 @@
-"""Explainable forest-fire risk engine (0-100) behind RiskModel interface."""
+"""Explainable forest-fire risk engine (0-100) behind RiskModel interface.
 
+Includes:
+- `CivilEngRiskModel` (`civil-eng-v1`): Civil & wildland-fire engineering model using
+  Magnus-Tetens Vapor Pressure Deficit (VPD), Equilibrium Moisture Content (EMC),
+  Rothermel terrain slope factor phi_S = 5.275 * tan^2(slope), wind coupling phi_W,
+  and an explicit `is_real_fire` detection gate that switches to Byram fireline
+  intensity / spread-hazard scoring when fire is confirmed or detected.
+- `RulesV1RiskModel` (`rules-v1`): Baseline weighted rule model.
+"""
+
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from app.config import get_settings
 from app.db.repository import haversine_km
 
 RISK_LEVELS = ["LOW", "MODERATE", "HIGH", "VERY_HIGH", "EXTREME"]
@@ -35,6 +46,7 @@ class RiskInput:
     firms_hotspots_10km: int = 0
     min_hotspot_distance_km: Optional[float] = None
     confirmed_detection_15m: bool = False
+    is_real_fire: bool = False
 
 
 @dataclass
@@ -49,11 +61,11 @@ class RiskPrediction:
     score: float
     level: str
     factors: List[RiskFactor] = field(default_factory=list)
-    model: str = "rules-v1"
+    model: str = "civil-eng-v1"
 
 
 class RiskModel(ABC):
-    """Interface for fire risk prediction models (rules-v1 now, LightGBM/XGBoost later)."""
+    """Interface for fire risk prediction models (civil-eng-v1, rules-v1, or future ML)."""
 
     @property
     @abstractmethod
@@ -61,6 +73,119 @@ class RiskModel(ABC):
 
     @abstractmethod
     def predict(self, data: RiskInput) -> RiskPrediction: ...
+
+
+class CivilEngRiskModel(RiskModel):
+    """Civil & wildland-fire engineering risk algorithm gated by `is_real_fire`.
+
+    1. First checks whether fire evidence (`is_real_fire` / `confirmed_detection_15m` /
+       FIRMS hotspot <= 3 km) is active.
+    2. Computes thermodynamic drying force (Magnus-Tetens VPD in kPa) and fine-fuel
+       Equilibrium Moisture Content (EMC %).
+    3. Computes Nepal mountain terrain acceleration using Rothermel's slope term
+       `phi_S = 5.275 * tan^2(theta)` and wind coupling `phi_W`.
+    4. When `is_real_fire` is True, elevates into Active Fire Hazard mode and computes
+       estimated Rate of Spread (`ros_kmh`) and Byram Fireline Intensity (`fireline_intensity_kwm`).
+    """
+
+    @property
+    def model_name(self) -> str:
+        return "civil-eng-v1"
+
+    def predict(self, data: RiskInput) -> RiskPrediction:
+        month = data.month or datetime.now(timezone.utc).month
+
+        # 1. Magnus-Tetens saturation vapor pressure (kPa) & Vapor Pressure Deficit (VPD)
+        t = data.temperature_c
+        rh = max(5.0, min(100.0, data.humidity_pct))
+        es_kpa = 0.6108 * math.exp((17.27 * t) / (t + 237.3))
+        vpd_kpa = max(0.0, es_kpa * (1.0 - rh / 100.0))
+        vpd_pts = min(24.0, vpd_kpa * 6.0)  # 4.0+ kPa -> max 24 pts
+
+        # 2. Fine-fuel Equilibrium Moisture Content (EMC %, Simard approximation)
+        if rh <= 10.0:
+            emc_pct = 0.03229 + 0.281073 * rh - 0.000578 * rh * t
+        elif rh <= 50.0:
+            emc_pct = 2.22749 + 0.160107 * rh - 0.01478 * t
+        else:
+            emc_pct = 21.0606 + 0.005565 * (rh**2) - 0.00035 * rh * t - 0.483199 * rh
+        emc_pct = max(1.5, min(30.0, emc_pct))
+        # Drier fuel (<12% EMC) drives ignition probability (0 - 20 pts)
+        emc_pts = max(0.0, min(20.0, (18.0 - emc_pct) * (20.0 / 15.0)))
+
+        # 3. Rothermel civil-terrain slope factor phi_S = 5.275 * tan^2(theta)
+        clamped_slope = max(0.0, min(45.0, data.slope_deg))
+        tan_theta = math.tan(math.radians(clamped_slope))
+        phi_s = 5.275 * (tan_theta**2)
+        slope_pts = min(14.0, phi_s * 2.6)
+
+        # 4. Wind spread-coupling factor phi_W
+        wind = max(0.0, data.wind_speed_ms)
+        phi_w = 0.25 * (wind**1.25)
+        wind_pts = min(16.0, phi_w * 2.4)
+
+        # 5. Sub-surface drought & soil moisture deficit (0 - 16 pts)
+        rain_pts = max(0.0, min(10.0, data.days_since_rain * 1.0))
+        soil_pts = max(0.0, min(6.0, (0.40 - data.soil_moisture) * (6.0 / 0.35)))
+
+        # 6. Nepal seasonal factor (peak Mar-May, winter dry bump Nov-Feb)
+        if month in (3, 4, 5):
+            season_pts = 7.0
+            season_label = "peak_pre_monsoon"
+        elif month in (11, 12, 1, 2):
+            season_pts = 3.0
+            season_label = "dry_winter"
+        else:
+            season_pts = 0.0
+            season_label = "monsoon_post"
+
+        # Estimated spread velocity (km/h) & Byram Fireline Intensity proxy (kW/m)
+        base_ros_kmh = 0.35 * (1.0 + phi_w + phi_s) * max(0.3, (18.0 - emc_pct) / 10.0)
+        fireline_intensity_kwm = round(18000.0 * 0.8 * (base_ros_kmh / 3.6) * 0.12, 1)
+
+        pre_fire_score = vpd_pts + emc_pts + slope_pts + wind_pts + rain_pts + soil_pts + season_pts
+
+        fire_gate_active = data.is_real_fire or data.confirmed_detection_15m
+        hotspot_close = data.min_hotspot_distance_km is not None and data.min_hotspot_distance_km <= 3.0
+
+        factors = [
+            RiskFactor("vpd_kpa", round(vpd_kpa, 2), round(vpd_pts, 1)),
+            RiskFactor("fuel_emc_pct", round(emc_pct, 1), round(emc_pts, 1)),
+            RiskFactor("slope_factor_phi_s", round(phi_s, 2), round(slope_pts, 1)),
+            RiskFactor("wind_factor_phi_w", round(phi_w, 2), round(wind_pts, 1)),
+            RiskFactor("days_since_rain", round(data.days_since_rain, 1), round(rain_pts, 1)),
+            RiskFactor("soil_moisture", round(data.soil_moisture, 3), round(soil_pts, 1)),
+            RiskFactor("season_factor", season_label, round(season_pts, 1)),
+            RiskFactor("is_real_fire_gate", fire_gate_active, 0.0),
+        ]
+
+        if data.firms_hotspots_10km > 0:
+            hs_pts = min(15.0, data.firms_hotspots_10km * 5.0)
+            pre_fire_score += hs_pts
+            factors.append(RiskFactor("firms_hotspots_10km", data.firms_hotspots_10km, round(hs_pts, 1)))
+
+        score = max(0.0, min(100.0, pre_fire_score))
+
+        # Gate 2: If a real fire is detected/confirmed, switch to Active Fire Hazard intensity scoring
+        if fire_gate_active:
+            intensity_boost = min(25.0, fireline_intensity_kwm / 80.0)
+            active_score = max(score, 75.0 + intensity_boost * 0.6)
+            override_pts = max(0.0, active_score - score)
+            score = min(100.0, active_score)
+            factors.append(RiskFactor("fireline_intensity_kwm", fireline_intensity_kwm, round(override_pts, 1)))
+
+        if hotspot_close:
+            override_pts = max(0.0, 72.0 - score)
+            score = max(score, 72.0)
+            factors.append(
+                RiskFactor("firms_hotspot_within_3km", round(data.min_hotspot_distance_km or 0.0, 2), round(override_pts, 1))
+            )
+
+        if fire_gate_active and hotspot_close:
+            score = max(score, 90.0)
+
+        score = round(min(100.0, score), 1)
+        return RiskPrediction(score=score, level=score_to_level(score), factors=factors, model=self.model_name)
 
 
 class RulesV1RiskModel(RiskModel):
@@ -73,25 +198,13 @@ class RulesV1RiskModel(RiskModel):
     def predict(self, data: RiskInput) -> RiskPrediction:
         month = data.month or datetime.now(timezone.utc).month
 
-        # 1. Temperature (0 - 25 pts): 15C -> 0, 40C+ -> 25
         temp_pts = max(0.0, min(25.0, (data.temperature_c - 15.0) * 1.0))
-
-        # 2. Relative humidity (0 - 25 pts): 80% -> 0, 15% -> 25
         hum_pts = max(0.0, min(25.0, (80.0 - data.humidity_pct) * (25.0 / 65.0)))
-
-        # 3. Wind speed (0 - 15 pts): 0 m/s -> 0, 15+ m/s -> 15
         wind_pts = max(0.0, min(15.0, data.wind_speed_ms * 1.0))
-
-        # 4. Dryness / days since meaningful rain >=2mm (0 - 12 pts)
         rain_pts = max(0.0, min(12.0, data.days_since_rain * 1.2))
-
-        # 5. Soil moisture (0 - 8 pts): 0.40+ -> 0, 0.05 -> 8
         soil_pts = max(0.0, min(8.0, (0.40 - data.soil_moisture) * (8.0 / 0.35)))
-
-        # 6. Slope (0 - 8 pts): 0 deg -> 0, 40+ deg -> 8 (upslope pre-heating)
         slope_pts = max(0.0, min(8.0, data.slope_deg * 0.2))
 
-        # 7. Nepal fire season factor (0 - 7 pts): peak Mar-May (7), dry bump Nov-Feb (3), monsoon Jun-Oct (0)
         if month in (3, 4, 5):
             season_pts = 7.0
             season_label = "peak_pre_monsoon"
@@ -114,7 +227,6 @@ class RulesV1RiskModel(RiskModel):
             RiskFactor("season_factor", season_label, round(season_pts, 1)),
         ]
 
-        # Nearby FIRMS hotspot within 10 km adds contextual boost
         if data.firms_hotspots_10km > 0:
             hotspot_pts = min(15.0, data.firms_hotspots_10km * 5.0)
             base_score += hotspot_pts
@@ -122,9 +234,8 @@ class RulesV1RiskModel(RiskModel):
 
         score = max(0.0, min(100.0, base_score))
 
-        # Evidence overrides: real evidence beats weather formulas
         hotspot_close = data.min_hotspot_distance_km is not None and data.min_hotspot_distance_km <= 3.0
-        if data.confirmed_detection_15m:
+        if data.confirmed_detection_15m or data.is_real_fire:
             override_pts = max(0.0, 75.0 - score)
             score = max(score, 75.0)
             factors.append(RiskFactor("confirmed_detection_override", True, round(override_pts, 1)))
@@ -136,7 +247,7 @@ class RulesV1RiskModel(RiskModel):
                 RiskFactor("firms_hotspot_within_3km", round(data.min_hotspot_distance_km or 0.0, 2), round(override_pts, 1))
             )
 
-        if data.confirmed_detection_15m and hotspot_close:
+        if (data.confirmed_detection_15m or data.is_real_fire) and hotspot_close:
             score = max(score, 90.0)
 
         score = round(min(100.0, score), 1)
@@ -146,7 +257,10 @@ class RulesV1RiskModel(RiskModel):
 
 
 def get_risk_model() -> RiskModel:
-    return RulesV1RiskModel()
+    name = get_settings().RISK_MODEL.strip().lower()
+    if name == "rules-v1":
+        return RulesV1RiskModel()
+    return CivilEngRiskModel()
 
 
 def generate_risk_grid(
@@ -156,7 +270,7 @@ def generate_risk_grid(
     max_lat: float,
     sites: List[Any],
     hotspots: Optional[List[Dict[str, Any]]] = None,
-    step_deg: float = 0.01,  # ~1.1 km at Nepal latitudes
+    step_deg: float = 0.01,
     max_cells: int = 1200,
 ) -> Dict[str, Any]:
     """Generate a GeoJSON FeatureCollection of ~1 km grid cells with interpolated risk."""
@@ -164,7 +278,6 @@ def generate_risk_grid(
     lon_span = max(0.005, max_lon - min_lon)
     lat_span = max(0.005, max_lat - min_lat)
 
-    # Adapt step size if bbox is huge so we never exceed max_cells
     est_cols = max(1, int(lon_span / step_deg))
     est_rows = max(1, int(lat_span / step_deg))
     if est_cols * est_rows > max_cells:
@@ -179,7 +292,6 @@ def generate_risk_grid(
             c_lat = lat + step_deg / 2.0
             c_lon = lon + step_deg / 2.0
 
-            # Inverse-distance weighted risk from sites
             weight_sum = 0.0
             val_sum = 0.0
             for s in sites:
@@ -191,7 +303,6 @@ def generate_risk_grid(
 
             cell_score = (val_sum / weight_sum) if weight_sum > 0 else 15.0
 
-            # Boost cell if a FIRMS hotspot is nearby
             for h in hotspots:
                 hd = haversine_km(c_lat, c_lon, h["lat"], h["lon"])
                 if hd <= 3.0:

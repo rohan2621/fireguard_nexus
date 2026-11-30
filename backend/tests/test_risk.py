@@ -1,6 +1,12 @@
-"""Unit tests for the explainable risk engine (all level boundaries & overrides)."""
+"""Unit tests for the explainable risk engine (CivilEngRiskModel + RulesV1RiskModel)."""
 
-from app.services.risk import RiskInput, RulesV1RiskModel, generate_risk_grid, score_to_level
+from app.services.risk import (
+    CivilEngRiskModel,
+    RiskInput,
+    RulesV1RiskModel,
+    generate_risk_grid,
+    score_to_level,
+)
 
 
 def test_score_to_level_boundaries():
@@ -131,3 +137,48 @@ def test_risk_grid_geojson():
     assert feat["geometry"]["type"] == "Polygon"
     assert "score" in feat["properties"]
     assert "level" in feat["properties"]
+
+
+def test_civil_eng_model_pre_fire_vs_is_real_fire_gate():
+    model = CivilEngRiskModel()
+    assert model.model_name == "civil-eng-v1"
+
+    # Case 1: Steep dry slope, no real fire yet (is_real_fire=False)
+    pre_fire = model.predict(
+        RiskInput(
+            temperature_c=28.0,
+            humidity_pct=48.0,
+            wind_speed_ms=4.5,
+            days_since_rain=5.0,
+            soil_moisture=0.22,
+            slope_deg=32.0,
+            month=4,
+            is_real_fire=False,
+        )
+    )
+    factor_names = {f.name: f.value for f in pre_fire.factors}
+    assert pre_fire.model == "civil-eng-v1"
+    assert factor_names["is_real_fire_gate"] is False
+    assert factor_names["vpd_kpa"] > 1.5
+    assert factor_names["slope_factor_phi_s"] > 1.5
+    assert pre_fire.score < 85.0
+
+    # Case 2: Same conditions, but vision confirms real fire (is_real_fire=True)
+    active_fire = model.predict(
+        RiskInput(
+            temperature_c=28.0,
+            humidity_pct=48.0,
+            wind_speed_ms=4.5,
+            days_since_rain=5.0,
+            soil_moisture=0.22,
+            slope_deg=32.0,
+            month=4,
+            is_real_fire=True,
+        )
+    )
+    active_names = {f.name: f.value for f in active_fire.factors}
+    assert active_names["is_real_fire_gate"] is True
+    assert "fireline_intensity_kwm" in active_names
+    assert active_fire.score >= 75.0
+    assert active_fire.level in ("VERY_HIGH", "EXTREME")
+    assert active_fire.score > pre_fire.score

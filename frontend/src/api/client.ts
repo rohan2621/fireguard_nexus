@@ -19,9 +19,11 @@ import type {
   DemoScenarioResult,
   DetectResult,
   Device,
+  ExhibitionReadings,
   GeoJsonFeatureCollection,
   Hotspot,
   LoginResponse,
+  MonitoredStream,
   ScenarioType,
   Site,
   SiteCreateInput,
@@ -47,6 +49,7 @@ class ApiClient {
   private authorities: Authority[] = structuredClone(INITIAL_MOCK_AUTHORITIES);
   private alerts: AlertItem[] = structuredClone(INITIAL_MOCK_ALERTS);
   private hotspots: Hotspot[] = structuredClone(INITIAL_MOCK_HOTSPOTS);
+  private streams: MonitoredStream[] = [];
   private detectCount = 0;
 
   isMockMode(): boolean {
@@ -361,6 +364,10 @@ class ApiClient {
         site_id: siteId ?? "site-chitwan-kasara",
         camera_id: cameraId,
         mock: true,
+        is_real_model: false,
+        is_real_fire: true,
+        prediction: confirmed ? "REAL_FIRE" : "SUSPECTED_FIRE",
+        provider: "mock_flame_cv",
         confirmed,
         consecutive_hits: confirmed ? 2 : 1,
         confidence: 0.87,
@@ -488,6 +495,155 @@ class ApiClient {
       throw new Error("Invalid username or password (use admin / admin)");
     }
     return this.request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) });
+  }
+
+  async listStreams(): Promise<MonitoredStream[]> {
+    if (this.forceMock) return structuredClone(this.streams);
+    return this.request("/streams");
+  }
+
+  async startStream(input: {
+    site_id: string;
+    name: string;
+    source_url: string;
+    source_type?: string;
+    interval_sec?: number;
+  }): Promise<MonitoredStream> {
+    if (this.forceMock) {
+      const low = input.source_url.toLowerCase();
+      const source_type = low.includes("youtube") || low.includes("youtu.be") ? "youtube" : "rtsp";
+      const s: MonitoredStream = {
+        stream_id: `str-${Date.now().toString(36)}`,
+        name: input.name,
+        site_id: input.site_id,
+        source_type,
+        source_url: input.source_url,
+        interval_sec: input.interval_sec ?? 2.5,
+        status: "running",
+        frames_analyzed: 1,
+        has_frame: false,
+        started_at: new Date().toISOString(),
+        last_detection: {
+          prediction: "SUSPECTED_FIRE",
+          is_real_fire: true,
+          is_real_model: false,
+          mock: true,
+          provider: "mock_flame_cv",
+          confidence: 0.78,
+          confirmed: false,
+          consecutive_hits: 1,
+          ts: new Date().toISOString(),
+        },
+      };
+      this.streams.unshift(s);
+      return structuredClone(s);
+    }
+    return this.request("/streams/start", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  async uploadVideoStream(file: File, siteId: string, name: string): Promise<MonitoredStream> {
+    if (this.forceMock) {
+      return this.startStream({ site_id: siteId, name, source_url: file.name, source_type: "video_file" });
+    }
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("site_id", siteId);
+    fd.append("name", name);
+    return this.request("/streams/upload-video", { method: "POST", body: fd });
+  }
+
+  async stopStream(streamId: string): Promise<MonitoredStream> {
+    if (this.forceMock) {
+      const found = this.streams.find((x) => x.stream_id === streamId);
+      if (found) found.status = "stopped";
+      return structuredClone(found!);
+    }
+    return this.request(`/streams/${streamId}/stop`, { method: "POST" });
+  }
+
+  getStreamFrameUrl(streamId: string, tick: number): string {
+    return `${API_BASE_URL}/api/v1/streams/${streamId}/frame?t=${tick}`;
+  }
+
+  async getVoiceModels(): Promise<{
+    ready: boolean;
+    engine: string;
+    default_voice: string;
+    notify_provider: string;
+    voices: Array<{ id: string; name: string; lang: string }>;
+  }> {
+    if (this.forceMock) {
+      return {
+        ready: true,
+        engine: "kokoro-82m-mock",
+        default_voice: "af_sarah",
+        notify_provider: "log",
+        voices: [
+          { id: "af_sarah", name: "Sarah (US Female)", lang: "en-us" },
+          { id: "af_nicole", name: "Nicole (US Female)", lang: "en-us" },
+          { id: "af_bella", name: "Bella (US Female)", lang: "en-us" },
+          { id: "am_adam", name: "Adam (US Male)", lang: "en-us" },
+          { id: "am_michael", name: "Michael (US Male)", lang: "en-us" },
+          { id: "bf_emma", name: "Emma (UK Female)", lang: "en-gb" },
+          { id: "bm_george", name: "George (UK Male)", lang: "en-gb" },
+        ],
+      };
+    }
+    return this.request("/calls/voices");
+  }
+
+  async previewVoiceBlob(script: string, voiceId: string, speed: number): Promise<Blob> {
+    const res = await fetch(`${API_BASE_URL}/api/v1/calls/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ script, voice_id: voiceId, speed }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return res.blob();
+  }
+
+  async placeCall(input: {
+    to_number: string;
+    recipient_name: string;
+    site_id?: string;
+    script: string;
+    voice_id: string;
+    speed: number;
+  }): Promise<{
+    alert_id: number;
+    site_id: string;
+    recipient: string;
+    status: string;
+    provider?: string;
+    detail?: string;
+    voice_id: string;
+    audio_url?: string | null;
+  }> {
+    if (this.forceMock) {
+      return {
+        alert_id: Date.now(),
+        site_id: input.site_id ?? "site-chitwan-kasara",
+        recipient: `${input.recipient_name} (${input.to_number})`,
+        status: "dry_run",
+        provider: "mock",
+        detail: "Frontend mock mode enabled",
+        voice_id: input.voice_id,
+        audio_url: null,
+      };
+    }
+    return this.request("/calls/place", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  async getExhibitionReadings(siteId = "site-chitwan-kasara"): Promise<ExhibitionReadings> {
+    return this.request(`/exhibition/readings?site_id=${encodeURIComponent(siteId)}`);
+  }
+
+  async evaluateExhibition(siteId = "site-chitwan-kasara"): Promise<{
+    site_id: string;
+    decision: string;
+    alerts_created: Array<{ id: number; channel: string; recipient: string; status: string }>;
+  }> {
+    return this.request(`/exhibition/evaluate?site_id=${encodeURIComponent(siteId)}`, { method: "POST" });
   }
 }
 

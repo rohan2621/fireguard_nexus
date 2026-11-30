@@ -16,7 +16,9 @@ export function CommandPalette({ sites }: { sites: Site[] }) {
   const quickActions = [
     { label: "Command Center Map", path: "/", hint: "Overview" },
     { label: "Simulation & Demo Mode", path: "/simulation", hint: "Exhibition" },
+    { label: "CCTV / Video Streams", path: "/streams", hint: "YouTube / RTSP / MP4" },
     { label: "Phone Demo Sensor Node", path: "/phone", hint: "/phone PWA" },
+    { label: "Exhibition Demo", path: "/demo", hint: "Demo Section" },
     { label: "Alerts Timeline", path: "/alerts", hint: "Ack & CSV" },
     { label: "IoT Devices", path: "/devices", hint: "ESP32 & Arduino" },
     { label: "Response Authorities", path: "/authorities", hint: "16 Posts" },

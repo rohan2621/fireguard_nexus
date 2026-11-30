@@ -3,6 +3,17 @@
 @tailwind utilities;
 
 :root,
+.light {
+  --fg-bg: #F5F5F7;
+  --fg-surface: #FFFFFF;
+  --fg-elevated: #F2F2F7;
+  --fg-border: rgba(0, 0, 0, 0.08);
+  --fg-text: #1D1D1F;
+  --fg-muted: #6E6E73;
+  --fg-glass-bg: rgba(255, 255, 255, 0.84);
+  --fg-shadow: 0 8px 30px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
 .dark {
   --fg-bg: #0A0C10;
   --fg-surface: #11141A;
@@ -10,28 +21,20 @@
   --fg-border: rgba(255, 255, 255, 0.08);
   --fg-text: #E8EAED;
   --fg-muted: #8B93A1;
-  --fg-glass-bg: rgba(17, 20, 26, 0.72);
-}
-
-.light {
-  --fg-bg: #F4F6F9;
-  --fg-surface: #FFFFFF;
-  --fg-elevated: #EBEEF3;
-  --fg-border: rgba(15, 23, 42, 0.12);
-  --fg-text: #0F172A;
-  --fg-muted: #526075;
-  --fg-glass-bg: rgba(255, 255, 255, 0.82);
+  --fg-glass-bg: rgba(17, 20, 26, 0.76);
+  --fg-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
 }
 
 * {
-  transition-timing-function: ease;
+  transition-timing-function: cubic-bezier(0.25, 0.1, 0.25, 1);
 }
 
 body {
-  font-family: "Inter", system-ui, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
   background-color: var(--fg-bg);
   color: var(--fg-text);
   margin: 0;
+  -webkit-font-smoothing: antialiased;
 }
 
 .font-mono-num {
@@ -41,10 +44,18 @@ body {
 
 .glass-panel {
   background: var(--fg-glass-bg);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
   border: 1px solid var(--fg-border);
-  border-radius: 12px;
+  border-radius: 4px;
+  box-shadow: var(--fg-shadow);
+}
+
+.apple-card {
+  background: var(--fg-surface);
+  border: 1px solid var(--fg-border);
+  border-radius: 4px;
+  box-shadow: var(--fg-shadow);
 }
 
 .focus-ring:focus-visible {
@@ -54,29 +65,29 @@ body {
 
 @keyframes extremePulseRing {
   0% {
-    transform: scale(0.95);
-    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.75);
+    transform: scale(0.96);
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.65);
   }
   70% {
-    transform: scale(1.1);
-    box-shadow: 0 0 0 16px rgba(220, 38, 38, 0);
+    transform: scale(1.06);
+    box-shadow: 0 0 0 14px rgba(220, 38, 38, 0);
   }
   100% {
-    transform: scale(0.95);
+    transform: scale(0.96);
     box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
   }
 }
 
 .pulse-extreme {
-  animation: extremePulseRing 1.5s infinite;
+  animation: extremePulseRing 1.6s infinite;
 }
 
 @keyframes screenEdgePulse {
   0%, 100% {
-    box-shadow: inset 0 0 40px rgba(220, 38, 38, 0.25);
+    box-shadow: inset 0 0 40px rgba(220, 38, 38, 0.2);
   }
   50% {
-    box-shadow: inset 0 0 110px rgba(220, 38, 38, 0.72);
+    box-shadow: inset 0 0 100px rgba(220, 38, 38, 0.6);
   }
 }
 
@@ -84,7 +95,6 @@ body {
   animation: screenEdgePulse 1.1s ease-in-out 4;
 }
 
-/* Custom sleek scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -93,7 +103,7 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(139, 147, 161, 0.28);
+  background: rgba(110, 110, 115, 0.25);
   border-radius: 999px;
 }
 

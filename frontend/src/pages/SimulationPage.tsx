@@ -128,31 +128,31 @@ export function SimulationPage({ sites }: { sites: Site[] }) {
   };
 
   return (
-    <div className="mx-auto max-w-7xl p-4 sm:p-6 space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="mx-auto max-w-7xl p-6 sm:p-8 space-y-8">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-bold text-fgtext">{t("simulation.title")}</h1>
-          <p className="text-xs text-fgmuted">
+          <h1 className="text-2xl font-semibold tracking-tight text-fgtext">{t("simulation.title")}</h1>
+          <p className="mt-1 text-sm text-fgmuted">
             Drive the full risk, WebSocket, spread, and bilingual alert chain live for exhibition judges.
           </p>
         </div>
         <button
           type="button"
           onClick={() => navigate("/")}
-          className="rounded-ctrl border border-fgborder bg-surface px-3.5 py-2 text-xs font-semibold text-fgtext hover:border-accent/50"
+          className="rounded-xl border border-fgborder bg-surface px-4 py-2.5 text-xs font-semibold text-fgtext hover:border-accent/50 shadow-sm"
         >
           View on Command Center →
         </button>
       </div>
 
       {/* Scenario Controller */}
-      <div className="rounded-card border border-fgborder bg-surface p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="text-xs font-semibold text-fgtext">Target Site</label>
+      <div className="apple-card p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <label className="text-sm font-semibold text-fgtext">Target Site</label>
           <select
             value={siteId}
             onChange={(e) => setSiteId(e.target.value)}
-            className="w-full sm:w-96 rounded-ctrl border border-fgborder bg-elevated px-3 py-2 text-xs text-fgtext"
+            className="w-full sm:w-96 rounded-xl border border-fgborder bg-elevated px-3.5 py-2.5 text-xs font-medium text-fgtext"
           >
             {sites.map((s) => (
               <option key={s.id} value={s.id}>
@@ -162,12 +162,12 @@ export function SimulationPage({ sites }: { sites: Site[] }) {
           </select>
         </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <button
             type="button"
             disabled={busyScenario !== null}
             onClick={() => runScenario("normal")}
-            className="focus-ring flex items-center justify-center gap-2 rounded-card border border-emerald-500/40 bg-emerald-500/15 py-4 text-sm font-bold text-emerald-300 hover:bg-emerald-500/25 transition-all"
+            className="focus-ring flex items-center justify-center gap-2 rounded-2xl border border-emerald-500/35 bg-emerald-500/12 py-4 text-sm font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-all"
           >
             <CheckCircle className="h-5 w-5" />
             {t("simulation.normal")}
@@ -177,7 +177,7 @@ export function SimulationPage({ sites }: { sites: Site[] }) {
             type="button"
             disabled={busyScenario !== null}
             onClick={() => runScenario("dry_wind")}
-            className="focus-ring flex items-center justify-center gap-2 rounded-card border border-orange-500/40 bg-orange-500/15 py-4 text-sm font-bold text-orange-300 hover:bg-orange-500/25 transition-all"
+            className="focus-ring flex items-center justify-center gap-2 rounded-2xl border border-orange-500/35 bg-orange-500/12 py-4 text-sm font-semibold text-orange-700 dark:text-orange-300 hover:bg-orange-500/20 transition-all"
           >
             <Wind className="h-5 w-5" />
             {t("simulation.dryWind")}
@@ -187,9 +187,9 @@ export function SimulationPage({ sites }: { sites: Site[] }) {
             type="button"
             disabled={busyScenario !== null}
             onClick={() => runScenario("fire_detected")}
-            className="focus-ring flex items-center justify-center gap-2 rounded-card border border-red-500/60 bg-red-600/25 py-4 text-sm font-bold text-red-200 hover:bg-red-600/35 shadow-accentGlow transition-all"
+            className="focus-ring flex items-center justify-center gap-2 rounded-2xl border border-red-500/45 bg-red-500/15 py-4 text-sm font-semibold text-red-700 dark:text-red-200 hover:bg-red-500/25 shadow-accentGlow transition-all"
           >
-            <Flame className="h-5 w-5 text-red-400" />
+            <Flame className="h-5 w-5 text-red-600 dark:text-red-400" />
             {t("simulation.fireDetected")}
           </button>
 
@@ -197,7 +197,7 @@ export function SimulationPage({ sites }: { sites: Site[] }) {
             type="button"
             disabled={busyScenario !== null}
             onClick={() => runScenario("reset")}
-            className="focus-ring flex items-center justify-center gap-2 rounded-card border border-fgborder bg-elevated py-4 text-sm font-bold text-fgtext hover:border-white/25 transition-all"
+            className="focus-ring flex items-center justify-center gap-2 rounded-2xl border border-fgborder bg-elevated py-4 text-sm font-semibold text-fgtext hover:bg-black/5 dark:hover:bg-white/10 transition-all"
           >
             <RotateCcw className="h-5 w-5" />
             {t("simulation.reset")}
@@ -208,33 +208,41 @@ export function SimulationPage({ sites }: { sites: Site[] }) {
       {/* Vision Upload & Spread Simulator */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Vision Detection */}
-        <div className="rounded-card border border-fgborder bg-surface p-5 space-y-4">
-          <h2 className="text-sm font-bold text-fgtext">{t("simulation.visionUpload")}</h2>
+        <div className="apple-card p-6 space-y-5">
+          <h2 className="text-base font-semibold text-fgtext">{t("simulation.visionUpload")}</h2>
           {detectRes?.mock && (
-            <div className="flex items-center gap-2 rounded-ctrl border border-amber-400/40 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-200">
-              <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+            <div className="flex items-center gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs font-semibold text-amber-800 dark:text-amber-200">
+              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
               <span>{t("labels.mockBanner")}</span>
             </div>
           )}
 
-          <label className="flex cursor-pointer flex-col items-center justify-center rounded-card border border-dashed border-fgborder bg-elevated/50 p-6 text-center hover:border-accent/60 transition-colors">
-            <Upload className="mb-2 h-6 w-6 text-accent" />
+          <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-fgborder bg-elevated/60 p-7 text-center hover:border-accent/60 transition-colors">
+            <Upload className="mb-2.5 h-6 w-6 text-accent" />
             <span className="text-xs font-semibold text-fgtext">
-              Upload candle / forest fire image (triggers alert on 2 consecutive hits ≥ 0.6)
+              Upload real fire / forest / candle image (confirms on 2 consecutive hits ≥ 0.6)
             </span>
             <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
           </label>
 
           {imagePreview && (
-            <div className="space-y-2">
-              <canvas ref={canvasRef} className="max-h-64 w-full rounded-ctrl object-contain bg-black" />
+            <div className="space-y-3">
+              <canvas ref={canvasRef} className="max-h-64 w-full rounded-xl object-contain bg-black" />
               {detectRes && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono-num">
-                  <span>
-                    Conf: <b>{(detectRes.confidence * 100).toFixed(0)}%</b> • Hits:{" "}
-                    <b>{detectRes.consecutive_hits}/2</b>
-                  </span>
-                  <RiskBadge level={detectRes.confirmed ? "EXTREME" : "HIGH"} />
+                <div className="rounded-xl border border-fgborder bg-elevated/60 p-3.5 space-y-2 text-xs font-mono-num">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Prediction: <b>{detectRes.prediction ?? (detectRes.confirmed ? "REAL_FIRE" : "NO_FIRE")}</b>
+                    </span>
+                    <RiskBadge level={detectRes.confirmed ? "EXTREME" : detectRes.is_real_fire ? "HIGH" : "LOW"} />
+                  </div>
+                  <div className="flex flex-wrap gap-3 text-[11px] text-fgmuted">
+                    <span>is_real_fire: <b className="text-fgtext">{String(detectRes.is_real_fire ?? detectRes.confirmed)}</b></span>
+                    <span>is_real_model: <b className="text-fgtext">{String(detectRes.is_real_model ?? !detectRes.mock)}</b></span>
+                    <span>provider: <b className="text-fgtext">{detectRes.provider ?? "local"}</b></span>
+                    <span>conf: <b className="text-fgtext">{(detectRes.confidence * 100).toFixed(0)}%</b></span>
+                    <span>hits: <b className="text-fgtext">{detectRes.consecutive_hits}/2</b></span>
+                  </div>
                 </div>
               )}
             </div>
@@ -242,7 +250,7 @@ export function SimulationPage({ sites }: { sites: Site[] }) {
         </div>
 
         {/* Spread Simulator */}
-        <div className="rounded-card border border-fgborder bg-surface p-5 space-y-4">
+        <div className="apple-card p-6 space-y-5">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-bold text-fgtext">{t("simulation.spreadSimulator")}</h2>
             <span className="text-[11px] font-mono-num text-fgmuted">

@@ -113,6 +113,7 @@ async def refresh_all_sites_online() -> None:
                         firms_hotspots_10km=len(nearby_hotspots),
                         min_hotspot_distance_km=min_dist,
                         confirmed_detection_15m=confirmed_det,
+                        is_real_fire=confirmed_det,
                     )
                 )
 

@@ -4,20 +4,23 @@ import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, X } from "lucide-react";
 import { Sidebar } from "./Sidebar";
+import { CallBar } from "./CallBar";
 import { TopBar } from "./TopBar";
 import { CommandPalette } from "./CommandPalette";
 import { apiClient } from "@/api/client";
-import type { Site } from "@/api/types";
+import type { Authority, Site } from "@/api/types";
 import { useAppStore } from "@/store/useAppStore";
 import { RiskBadge, cn } from "@/components/ui/Primitives";
 
 export function AppShell({
   children,
   sites,
+  authorities = [],
   onSwitchToDemo,
 }: {
   children: React.ReactNode;
   sites: Site[];
+  authorities?: Authority[];
   onSwitchToDemo: () => void;
 }) {
   const { t } = useTranslation();
@@ -35,9 +38,11 @@ export function AppShell({
     { to: "/alerts", label: t("nav.alerts") },
     { to: "/devices", label: t("nav.devices") },
     { to: "/simulation", label: t("nav.simulation") },
+    { to: "/streams", label: t("nav.streams") },
     { to: "/authorities", label: t("nav.authorities") },
     { to: "/settings", label: t("nav.settings") },
     { to: "/phone", label: t("nav.phoneNode") },
+    { to: "/demo", label: t("nav.demo") },
   ];
 
   return (
@@ -69,6 +74,8 @@ export function AppShell({
 
         <main className="relative flex-1 min-h-0 overflow-auto">{children}</main>
       </div>
+
+      <CallBar authorities={authorities} sites={sites} />
 
       {/* Screen-edge pulse overlay on EXTREME alert */}
       {extremePulseActive && (

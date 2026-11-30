@@ -54,16 +54,29 @@ class Settings(BaseSettings):
     ONLINE_CONCURRENCY: int = 6
 
     # Risk & Alerting
+    RISK_MODEL: str = "civil-eng-v1"  # civil-eng-v1 | rules-v1
     HYBRID_STALE_MINUTES: int = 5
     ALERT_COOLDOWN_MINUTES: int = 30
     NOTIFY_PROVIDER: str = "log"
 
-    # Future Twilio / Sparrow SMS
+    # Twilio / Sparrow (future)
     TWILIO_ACCOUNT_SID: str = ""
     TWILIO_AUTH_TOKEN: str = ""
     TWILIO_FROM_NUMBER: str = ""
     SPARROW_SMS_TOKEN: str = ""
     SPARROW_SMS_FROM: str = ""
+
+    # InOut.bot GSM voice call provider (active)
+    INOUTBOT_API_KEY: str = ""
+    INOUTBOT_DEFAULT_PHONE: str = ""   # real phone to redirect seeded fake authority numbers to
+    INOUTBOT_LANGUAGE: str = ""
+    INOUTBOT_STYLE: str = ""
+
+    # Local Neural Voice (Kokoro-82M ONNX)
+    KOKORO_MODEL_PATH: str = "C:/Users/unoth/manhwa/models/kokoro-v0_19.onnx"
+    KOKORO_VOICES_PATH: str = "C:/Users/unoth/manhwa/models/voices.bin"
+    KOKORO_VOICE_ID: str = "af_sarah"
+    CALL_AUDIO_DIR: str = "data/calls"
 
     # Vision
     VISION_PROVIDER: str = "local"  # local | roboflow | gemini
@@ -72,7 +85,7 @@ class Settings(BaseSettings):
     ROBOFLOW_MODEL_ID: str = "forest-fire-detection-q1201/1"
     GEMINI_API_KEY: str = ""
     ANNOTATED_IMAGE_DIR: str = "data/annotated"
-    VISION_CONFIDENCE_THRESHOLD: float = 0.6
+    VISION_CONFIDENCE_THRESHOLD: float = 0.42
     VISION_CONSECUTIVE_FRAMES: int = 2
 
     # Ingestion

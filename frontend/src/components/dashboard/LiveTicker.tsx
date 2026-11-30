@@ -7,14 +7,14 @@ export function LiveTicker() {
   const setSelectedSiteId = useAppStore((s) => s.setSelectedSiteId);
 
   const badgeColor: Record<string, string> = {
-    alert: "text-red-400 border-red-500/40 bg-red-500/15",
-    detection: "text-orange-400 border-orange-500/40 bg-orange-500/15",
-    risk_update: "text-amber-300 border-amber-400/40 bg-amber-400/15",
-    telemetry: "text-emerald-400 border-emerald-500/40 bg-emerald-500/15",
+    alert: "text-red-700 dark:text-red-400 border-red-500/35 bg-red-500/12",
+    detection: "text-orange-700 dark:text-orange-400 border-orange-500/35 bg-orange-500/12",
+    risk_update: "text-amber-700 dark:text-amber-300 border-amber-500/35 bg-amber-500/12",
+    telemetry: "text-emerald-700 dark:text-emerald-400 border-emerald-500/35 bg-emerald-500/12",
   };
 
   return (
-    <div className="glass-panel flex h-10 items-center gap-3 px-3 overflow-hidden shadow-lg">
+    <div className="glass-panel flex h-11 items-center gap-3.5 px-4 overflow-hidden">
       <div className="flex shrink-0 items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-accent">
         <Radio className="h-3.5 w-3.5 animate-pulse" />
         <span className="hidden sm:inline">Live Feed</span>

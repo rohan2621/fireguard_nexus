@@ -28,8 +28,15 @@ export default {
         mono: ["JetBrains Mono", "ui-monospace", "monospace"],
       },
       borderRadius: {
-        card: "12px",
-        ctrl: "8px",
+        none: "0px",
+        sm: "2px",
+        DEFAULT: "3px",
+        md: "3px",
+        lg: "4px",
+        xl: "4px",
+        "2xl": "4px",
+        card: "4px",
+        ctrl: "3px",
       },
       boxShadow: {
         accentGlow: "0 0 24px rgba(255,90,31,0.25)",

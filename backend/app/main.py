@@ -25,6 +25,9 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionLocal() as session:
         await seed_database(session)
     get_detector().load()
+    import asyncio
+    from app.services.voice_tts import _get_kokoro
+    asyncio.create_task(asyncio.to_thread(_get_kokoro))
     start_scheduler()
     try:
         yield

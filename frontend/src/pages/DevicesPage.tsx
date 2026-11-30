@@ -43,7 +43,7 @@ export function DevicesPage({ devices, sites }: { devices: Device[]; sites: Site
   };
 
   return (
-    <div className="mx-auto max-w-7xl p-4 sm:p-6 space-y-5">
+    <div className="mx-auto max-w-7xl p-6 sm:p-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-fgtext">IoT Sensor Nodes</h1>
@@ -79,10 +79,10 @@ export function DevicesPage({ devices, sites }: { devices: Device[]; sites: Site
                   <div className="flex items-center gap-1.5 shrink-0">
                     {d.simulated && <SimulatedBadge />}
                     <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase font-mono-num ${
+                      className={`inline-flex items-center gap-1 rounded-[3px] px-2 py-0.5 text-[10px] font-bold uppercase font-mono-num ${
                         d.online
-                          ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                          : "bg-red-500/15 text-red-400 border border-red-500/30"
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/30"
+                          : "bg-red-500/15 text-red-700 dark:text-red-400 border border-red-500/30"
                       }`}
                     >
                       {d.online ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}

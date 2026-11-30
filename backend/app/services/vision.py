@@ -39,6 +39,9 @@ class DetectionOutput:
     consecutive_hits: int
     annotated_image_path: str
     provider: str = "local"
+    is_real_fire: bool = False
+    is_real_model: bool = False
+    prediction: str = "NO_FIRE"
 
 
 class Detector(ABC):
@@ -59,6 +62,8 @@ class YoloDetector(Detector):
         self._model: Any = None
         self._mock_mode: bool = True
         self._consecutive_counts: Dict[str, int] = defaultdict(int)
+        self._miss_counts: Dict[str, int] = defaultdict(int)
+        self._ema_conf: Dict[str, float] = defaultdict(float)
 
     def load(self) -> None:
         os.makedirs(self.settings.ANNOTATED_IMAGE_DIR, exist_ok=True)
@@ -96,6 +101,8 @@ class YoloDetector(Detector):
     def reset_streak(self, site_id: Optional[str], camera_id: str = "cam-default") -> None:
         key = f"{site_id or 'global'}:{camera_id}"
         self._consecutive_counts[key] = 0
+        self._miss_counts[key] = 0
+        self._ema_conf[key] = 0.0
 
     def _detect_roboflow(self, image_bytes: bytes) -> Optional[List[DetectionBox]]:
         try:
@@ -193,7 +200,7 @@ class YoloDetector(Detector):
                 used_mock = False
                 used_provider = "gemini"
         elif not self._mock_mode and self._model is not None:
-            results = self._model.predict(img, verbose=False)
+            results = self._model.predict(img, conf=0.25, verbose=False)
             for r in results:
                 for b in r.boxes:
                     conf = float(b.conf[0])
@@ -206,24 +213,26 @@ class YoloDetector(Detector):
 
         if used_mock:
             used_provider = "mock_flame_cv"
-            # Candle/matchstick flame detector: finds bright yellow/orange flame pixels
+            # Flame detector: finds luminous flame cores (bright orange/yellow/white fire pixels)
             arr = np.asarray(img, dtype=np.float32)
             r_ch, g_ch, b_ch = arr[:, :, 0], arr[:, :, 1], arr[:, :, 2]
-            flame_mask = ((r_ch > 180) & (r_ch > g_ch * 1.12) & (b_ch < 140)) | (
-                (r_ch > 235) & (g_ch > 200) & (b_ch < 170)
-            )
+            lum = 0.299 * r_ch + 0.587 * g_ch + 0.114 * b_ch
+            vivid_orange = (r_ch > 185) & (r_ch > g_ch * 1.15) & (b_ch < 130) & ((r_ch - b_ch) > 70)
+            hot_core = (r_ch > 235) & (g_ch > 185) & (b_ch < 165) & (lum > 190)
+            flame_mask = vivid_orange | hot_core
             ratio = float(np.mean(flame_mask))
-            if ratio > 0.002:
+            contrast = float(np.percentile(lum, 99) - np.percentile(lum, 50))
+            if ratio > 0.004 and (contrast > 25.0 or ratio > 0.15):
                 ys, xs = np.where(flame_mask)
                 x1, y1 = float(np.min(xs)), float(np.min(ys))
                 x2, y2 = float(np.max(xs)), float(np.max(ys))
-                conf = round(min(0.95, max(0.62, 0.58 + ratio * 3.0)), 3)
+                conf = round(min(0.96, max(0.63, 0.58 + ratio * 3.0)), 3)
                 boxes.append(DetectionBox(label="fire_mock", confidence=conf, x1=x1, y1=y1, x2=x2, y2=y2))
             else:
                 boxes.append(
                     DetectionBox(
                         label="no_fire_mock",
-                        confidence=round(0.15 + ratio * 10.0, 3),
+                        confidence=round(min(0.45, 0.12 + ratio * 8.0), 3),
                         x1=round(w * 0.25, 1),
                         y1=round(h * 0.25, 1),
                         x2=round(w * 0.75, 1),
@@ -231,20 +240,45 @@ class YoloDetector(Detector):
                     )
                 )
 
-        max_conf = max((b.confidence for b in boxes), default=0.0)
+        raw_conf = max((b.confidence for b in boxes), default=0.0)
         key = f"{site_id or 'global'}:{camera_id}"
-        if max_conf >= self.settings.VISION_CONFIDENCE_THRESHOLD:
-            self._consecutive_counts[key] += 1
+        prev_ema = self._ema_conf[key]
+        ema = raw_conf if prev_ema == 0.0 else (0.60 * raw_conf + 0.40 * prev_ema)
+        self._ema_conf[key] = ema
+
+        thresh = self.settings.VISION_CONFIDENCE_THRESHOLD
+        req_hits = self.settings.VISION_CONSECUTIVE_FRAMES
+
+        # --- Hit / miss accounting with hysteresis ---
+        # - Positive raw frame clears threshold: increment streak & clear miss counter
+        # - Minor single-frame dip (raw >= 0.25 while EMA stays >= thresh): hold streak
+        # - Clear non-fire frames: increment miss counter, wipe streak only after 3 misses
+        if raw_conf >= thresh:
+            self._miss_counts[key] = 0
+            self._consecutive_counts[key] = min(10, self._consecutive_counts[key] + 1)
+        elif raw_conf >= 0.25 and ema >= thresh:
+            pass
         else:
-            self._consecutive_counts[key] = 0
+            self._miss_counts[key] += 1
+            if self._miss_counts[key] >= 3:
+                self._consecutive_counts[key] = 0
+                self._ema_conf[key] = 0.0
 
         hits = self._consecutive_counts[key]
-        confirmed = hits >= self.settings.VISION_CONSECUTIVE_FRAMES
+        confirmed = hits >= req_hits
+
+        # Reported confidence: once confirmed, show the max of raw and EMA for stability
+        max_conf = round(max(raw_conf, ema) if confirmed else raw_conf, 3)
+
+        # is_real_fire: true if confirmed OR current raw frame exceeds threshold
+        is_real_fire = confirmed or (raw_conf >= thresh)
+        is_real_model = not used_mock
+        prediction = "REAL_FIRE" if confirmed else ("SUSPECTED_FIRE" if raw_conf >= thresh else "NO_FIRE")
 
         # Annotate image and save
         draw = ImageDraw.Draw(img)
         for box in boxes:
-            color = (255, 69, 0) if confirmed else ((255, 193, 7) if box.confidence >= 0.6 else (100, 180, 100))
+            color = (255, 69, 0) if confirmed else ((255, 193, 7) if box.confidence >= thresh else (100, 180, 100))
             draw.rectangle([box.x1, box.y1, box.x2, box.y2], outline=color, width=3)
             tag = f"{box.label} {box.confidence:.2f}" + (" [MOCK]" if used_mock else f" [{used_provider}]")
             draw.text((box.x1 + 4, max(0.0, box.y1 - 14)), tag, fill=color)
@@ -262,6 +296,9 @@ class YoloDetector(Detector):
             consecutive_hits=hits,
             annotated_image_path=out_path,
             provider=used_provider,
+            is_real_fire=is_real_fire,
+            is_real_model=is_real_model,
+            prediction=prediction,
         )
 
 

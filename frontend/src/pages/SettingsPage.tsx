@@ -42,7 +42,7 @@ export function SettingsPage({ onModeChange }: { onModeChange: () => void }) {
   };
 
   return (
-    <div className="mx-auto max-w-4xl p-4 sm:p-6 space-y-6">
+    <div className="mx-auto max-w-4xl p-6 sm:p-8 space-y-6">
       <div>
         <h1 className="text-xl font-bold text-fgtext">Settings & Integrations</h1>
         <p className="text-xs text-fgmuted">
@@ -89,7 +89,7 @@ export function SettingsPage({ onModeChange }: { onModeChange: () => void }) {
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-semibold text-fgtext">{item.name}</span>
-                      <span className="rounded-full border border-fgborder bg-elevated px-2 py-0.5 text-[10px] font-medium text-fgmuted">
+                      <span className="rounded-[3px] border border-fgborder bg-elevated px-2 py-0.5 text-[10px] font-medium text-fgmuted">
                         Not connected, coming soon
                       </span>
                     </div>

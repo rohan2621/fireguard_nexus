@@ -1,17 +1,168 @@
 """Exhibition 2-stage fusion endpoint & self-contained Control Center + Phone Satellite Cam UI."""
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
 from app.api.deps import get_repo
 from app.db.repository import Repository
 from app.services.alerts import AlertService
 from app.services.cache import get_cache
+from app.services.risk import score_to_level
 from app.services.websocket import ws_manager
 
 api_router_exhibition = APIRouter(prefix="/exhibition", tags=["exhibition"])
 ui_router = APIRouter(tags=["exhibition-ui"])
+
+
+def compute_exhibition_risk(
+    camera_conf: float,
+    camera_confirmed: bool,
+    temperature_c: float,
+    humidity_pct: float,
+    smoke_raw: int,
+) -> dict:
+    """Calculate 0-100 exhibition risk level from Camera + DHT Thermometer + MQ-2 Smoke Detector."""
+    cam_pts = 40.0 if camera_confirmed else round(min(40.0, max(0.0, camera_conf) * 40.0), 1)
+    heat_pts = max(0.0, min(20.0, (temperature_c - 22.0) * 1.15))
+    dry_pts = max(0.0, min(10.0, (70.0 - humidity_pct) * 0.22))
+    therm_pts = round(min(30.0, heat_pts + dry_pts), 1)
+    smoke_pts = round(max(0.0, min(30.0, (smoke_raw / 650.0) * 30.0)), 1)
+
+    total = round(min(100.0, cam_pts + therm_pts + smoke_pts), 1)
+    level = score_to_level(total)
+
+    cam_positive = bool(camera_confirmed or camera_conf >= 0.35)
+    therm_positive = temperature_c >= 32.0 or (temperature_c >= 29.0 and humidity_pct <= 45.0)
+    smoke_positive = smoke_raw >= 300
+    positives = int(cam_positive) + int(therm_positive) + int(smoke_positive)
+
+    return {
+        "score": total,
+        "level": level,
+        "breakdown": {
+            "camera_pts": cam_pts,
+            "camera_max": 40,
+            "thermometer_pts": therm_pts,
+            "thermometer_max": 30,
+            "smoke_pts": smoke_pts,
+            "smoke_max": 30,
+        },
+        "consensus": {
+            "camera_positive": cam_positive,
+            "thermometer_positive": therm_positive,
+            "smoke_positive": smoke_positive,
+            "positive_count": positives,
+            "decision": (
+                "CONFIRMED_FIRE_CALL_OFFICERS"
+                if (cam_positive and (therm_positive or smoke_positive))
+                else ("ELEVATED_MONITORING" if positives >= 1 else "ALL_CLEAR")
+            ),
+        },
+    }
+
+
+@api_router_exhibition.get("/readings")
+async def get_exhibition_readings(
+    site_id: str = Query(default="site-chitwan-kasara"),
+    repo: Repository = Depends(get_repo),
+) -> dict:
+    """Return latest Camera, DHT11/22 Thermometer, MQ-2 Smoke Detector readings & combined risk."""
+    site = await repo.get_site(site_id)
+    if not site:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Site not found")
+
+    recent_dets = await repo.get_recent_detections(site_id, minutes=60)
+    latest_det = recent_dets[0] if recent_dets else None
+    has_frame = bool(
+        latest_det and latest_det.annotated_image_path and Path(latest_det.annotated_image_path).exists()
+    )
+
+    latest_tel = await repo.get_latest_telemetry(site_id, source="sensor")
+    smoke_cache = await get_cache().get(f"smoke:{site_id}")
+    smoke_raw = int(smoke_cache["smoke_raw"]) if smoke_cache and "smoke_raw" in smoke_cache else 0
+
+    temp_c = round(float(latest_tel.temperature_c), 1) if latest_tel else 26.0
+    humidity_pct = round(float(latest_tel.humidity_pct), 1) if latest_tel else 52.0
+    wind_ms = round(float(latest_tel.wind_speed_ms), 1) if latest_tel else 2.5
+
+    sensor_fresh = False
+    sensor_ts = None
+    if latest_tel is not None:
+        ts = latest_tel.ts if latest_tel.ts.tzinfo else latest_tel.ts.replace(tzinfo=timezone.utc)
+        sensor_ts = ts.isoformat()
+        sensor_fresh = (datetime.now(timezone.utc) - ts) <= timedelta(minutes=5)
+
+    cam_conf = round(float(latest_det.confidence), 3) if latest_det else 0.0
+    cam_confirmed = bool(latest_det.confirmed) if latest_det else False
+    cam_pred = "REAL_FIRE" if cam_confirmed else ("SUSPECTED_FIRE" if cam_conf >= 0.35 else "NO_FIRE")
+    cam_ts = None
+    if latest_det is not None and latest_det.created_at is not None:
+        dts = (
+            latest_det.created_at
+            if latest_det.created_at.tzinfo
+            else latest_det.created_at.replace(tzinfo=timezone.utc)
+        )
+        cam_ts = dts.isoformat()
+
+    calculated = compute_exhibition_risk(
+        camera_conf=cam_conf,
+        camera_confirmed=cam_confirmed,
+        temperature_c=temp_c,
+        humidity_pct=humidity_pct,
+        smoke_raw=smoke_raw,
+    )
+
+    return {
+        "site_id": site.id,
+        "site_name": site.name,
+        "camera": {
+            "camera_id": latest_det.camera_id if latest_det else "smartphone-satellite",
+            "confidence": cam_conf,
+            "confirmed": cam_confirmed,
+            "prediction": cam_pred,
+            "mock": bool(latest_det.mock) if latest_det else False,
+            "boxes_count": len(latest_det.boxes or []) if latest_det else 0,
+            "has_frame": has_frame,
+            "frame_url": f"/api/v1/exhibition/latest-frame/{site.id}" if has_frame else None,
+            "ts": cam_ts,
+        },
+        "thermometer": {
+            "device_id": latest_tel.device_id if latest_tel else "arduino-uno-exhibition",
+            "temperature_c": temp_c,
+            "humidity_pct": humidity_pct,
+            "wind_speed_ms": wind_ms,
+            "heat_spike": temp_c >= 32.0,
+            "sensor_fresh": sensor_fresh,
+            "ts": sensor_ts,
+        },
+        "smoke_detector": {
+            "device_id": (smoke_cache.get("device_id") if smoke_cache else None) or "arduino-uno-exhibition",
+            "smoke_raw": smoke_raw,
+            "smoke_detected": smoke_raw >= 300,
+            "ts": smoke_cache.get("ts") if smoke_cache else None,
+        },
+        "calculated_risk": calculated,
+        "site_risk": {
+            "score": site.current_risk_score,
+            "level": site.current_risk_level,
+            "source": site.current_source,
+        },
+    }
+
+
+@api_router_exhibition.get("/latest-frame/{site_id}")
+async def get_latest_exhibition_frame(site_id: str, repo: Repository = Depends(get_repo)) -> FileResponse:
+    """Serve the latest annotated camera detection JPEG for the exhibition Demo dashboard."""
+    recent_dets = await repo.get_recent_detections(site_id, minutes=60)
+    latest_det = recent_dets[0] if recent_dets else None
+    if not latest_det or not latest_det.annotated_image_path:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No camera frame detected yet")
+    img_path = Path(latest_det.annotated_image_path)
+    if not img_path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Annotated frame file missing")
+    return FileResponse(str(img_path), media_type="image/jpeg")
 
 
 @api_router_exhibition.post("/evaluate")
@@ -65,7 +216,15 @@ async def evaluate_two_stage_fusion(
             await ws_manager.broadcast(
                 "alert",
                 site.id,
-                {"alert_id": a.id, "channel": a.channel, "recipient": a.recipient, "status": a.status, "risk_level": a.risk_level},
+                {
+                    "alert_id": a.id,
+                    "channel": a.channel,
+                    "recipient": a.recipient,
+                    "status": a.status,
+                    "risk_level": a.risk_level,
+                    "audio_url": a.payload.get("audio_url"),
+                    "aspects_check": a.payload.get("aspects_check"),
+                },
             )
 
     return {

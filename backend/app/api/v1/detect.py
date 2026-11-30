@@ -75,6 +75,7 @@ async def detect_fire(
                     wind_speed_ms=latest.wind_speed_ms if latest else 4.0,
                     slope_deg=site.slope_deg,
                     confirmed_detection_15m=True,
+                    is_real_fire=res.is_real_fire,
                 )
             )
             site.current_risk_score = pred.score
@@ -105,7 +106,15 @@ async def detect_fire(
                 await ws_manager.broadcast(
                     "alert",
                     site.id,
-                    {"alert_id": a.id, "channel": a.channel, "recipient": a.recipient, "status": a.status, "risk_level": a.risk_level},
+                    {
+                        "alert_id": a.id,
+                        "channel": a.channel,
+                        "recipient": a.recipient,
+                        "status": a.status,
+                        "risk_level": a.risk_level,
+                        "audio_url": a.payload.get("audio_url"),
+                        "aspects_check": a.payload.get("aspects_check"),
+                    },
                 )
 
     return {
@@ -113,6 +122,10 @@ async def detect_fire(
         "site_id": site_id,
         "camera_id": camera_id,
         "mock": res.mock,
+        "is_real_model": res.is_real_model,
+        "is_real_fire": res.is_real_fire,
+        "prediction": res.prediction,
+        "provider": res.provider,
         "confirmed": res.confirmed,
         "consecutive_hits": res.consecutive_hits,
         "confidence": res.max_confidence,

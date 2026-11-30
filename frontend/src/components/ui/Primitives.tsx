@@ -8,27 +8,27 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 export const RISK_COLORS: Record<RiskLevel, string> = {
-  LOW: "#22C55E",
-  MODERATE: "#EAB308",
-  HIGH: "#F97316",
-  VERY_HIGH: "#EF4444",
-  EXTREME: "#DC2626",
+  LOW: "#16A34A",
+  MODERATE: "#CA8A04",
+  HIGH: "#EA580C",
+  VERY_HIGH: "#DC2626",
+  EXTREME: "#B91C1C",
 };
 
 export function RiskBadge({ level, className }: { level: RiskLevel; className?: string }) {
-  const color = RISK_COLORS[level] ?? "#22C55E";
+  const color = RISK_COLORS[level] ?? "#16A34A";
   const isExtreme = level === "EXTREME";
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold tracking-wide uppercase font-mono-num",
+        "inline-flex items-center gap-1.5 rounded-[3px] px-2 py-0.5 text-[11px] font-semibold tracking-wide uppercase font-mono-num",
         isExtreme && "pulse-extreme",
         className
       )}
       style={{
-        backgroundColor: `${color}22`,
+        backgroundColor: `${color}18`,
         color,
-        border: `1px solid ${color}55`,
+        border: `1px solid ${color}40`,
       }}
     >
       <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} />
@@ -38,16 +38,17 @@ export function RiskBadge({ level, className }: { level: RiskLevel; className?: 
 }
 
 export function SourceBadge({ source }: { source: SourceType }) {
-  const palette: Record<SourceType, { bg: string; fg: string; border: string }> = {
-    sensor: { bg: "rgba(34,197,94,0.14)", fg: "#4ADE80", border: "rgba(34,197,94,0.35)" },
-    online: { bg: "rgba(56,189,248,0.14)", fg: "#38BDF8", border: "rgba(56,189,248,0.35)" },
-    stale: { bg: "rgba(234,179,8,0.14)", fg: "#FACC15", border: "rgba(234,179,8,0.35)" },
+  const styles: Record<SourceType, string> = {
+    sensor: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border-emerald-500/30",
+    online: "bg-sky-500/12 text-sky-700 dark:text-sky-400 border-sky-500/30",
+    stale: "bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/35",
   };
-  const c = palette[source] ?? palette.online;
   return (
     <span
-      className="inline-flex items-center rounded-[6px] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider font-mono-num"
-      style={{ backgroundColor: c.bg, color: c.fg, border: `1px solid ${c.border}` }}
+      className={cn(
+        "inline-flex items-center rounded-[3px] border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider font-mono-num",
+        styles[source] ?? styles.online
+      )}
     >
       {source}
     </span>
@@ -56,14 +57,14 @@ export function SourceBadge({ source }: { source: SourceType }) {
 
 export function SimulatedBadge({ label = "SIMULATED" }: { label?: string }) {
   return (
-    <span className="inline-flex items-center rounded-[6px] border border-amber-400/35 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300 font-mono-num">
+    <span className="inline-flex items-center rounded-[3px] border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-300 font-mono-num">
       {label}
     </span>
   );
 }
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cn("animate-pulse rounded-ctrl bg-white/10", className)} />;
+  return <div className={cn("animate-pulse rounded-xl bg-black/[0.06] dark:bg-white/10", className)} />;
 }
 
 export function EmptyState({
@@ -78,8 +79,8 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-card border border-dashed border-fgborder bg-surface/60 px-6 py-12 text-center">
-      <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-accent/15 text-accent">
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-fgborder bg-surface px-8 py-14 text-center">
+      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-accent/10 text-accent">
         <Icon className="h-5 w-5" />
       </div>
       <p className="text-sm font-semibold text-fgtext">{title}</p>

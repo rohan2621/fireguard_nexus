@@ -27,7 +27,7 @@ def test_health_and_seeded_sites_and_stats(client):
     risk = client.get(f"/api/v1/sites/{sid}/risk")
     assert risk.status_code == 200
     rj = risk.json()
-    assert rj["model"] == "rules-v1"
+    assert rj["model"] in ("civil-eng-v1", "rules-v1")
     assert rj["source"] in ("sensor", "online", "stale")
     assert len(rj["factors"]) >= 4
 

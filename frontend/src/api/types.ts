@@ -189,6 +189,10 @@ export interface DetectResult {
   site_id?: string | null;
   camera_id: string;
   mock: boolean;
+  is_real_model?: boolean;
+  is_real_fire?: boolean;
+  prediction?: "REAL_FIRE" | "SUSPECTED_FIRE" | "NO_FIRE";
+  provider?: string;
   confirmed: boolean;
   consecutive_hits: number;
   confidence: number;
@@ -224,6 +228,31 @@ export interface LoginResponse {
   role: string;
 }
 
+export interface MonitoredStream {
+  stream_id: string;
+  name: string;
+  site_id: string;
+  source_type: "youtube" | "rtsp" | "video_file" | "http_snapshot";
+  source_url: string;
+  interval_sec: number;
+  status: "running" | "stopped" | "error";
+  error?: string | null;
+  frames_analyzed: number;
+  has_frame?: boolean;
+  started_at: string;
+  last_detection?: {
+    prediction: "REAL_FIRE" | "SUSPECTED_FIRE" | "NO_FIRE";
+    is_real_fire: boolean;
+    is_real_model: boolean;
+    mock: boolean;
+    provider: string;
+    confidence: number;
+    confirmed: boolean;
+    consecutive_hits: number;
+    ts: string;
+  } | null;
+}
+
 export type WsEventType =
   | "telemetry"
   | "risk_update"
@@ -231,6 +260,61 @@ export type WsEventType =
   | "detection"
   | "hotspot"
   | "device_status";
+
+export interface ExhibitionReadings {
+  site_id: string;
+  site_name: string;
+  camera: {
+    camera_id: string;
+    confidence: number;
+    confirmed: boolean;
+    prediction: "REAL_FIRE" | "SUSPECTED_FIRE" | "NO_FIRE";
+    mock: boolean;
+    boxes_count: number;
+    has_frame: boolean;
+    frame_url?: string | null;
+    ts?: string | null;
+  };
+  thermometer: {
+    device_id: string;
+    temperature_c: number;
+    humidity_pct: number;
+    wind_speed_ms: number;
+    heat_spike: boolean;
+    sensor_fresh: boolean;
+    ts?: string | null;
+  };
+  smoke_detector: {
+    device_id: string;
+    smoke_raw: number;
+    smoke_detected: boolean;
+    ts?: string | null;
+  };
+  calculated_risk: {
+    score: number;
+    level: RiskLevel;
+    breakdown: {
+      camera_pts: number;
+      camera_max: number;
+      thermometer_pts: number;
+      thermometer_max: number;
+      smoke_pts: number;
+      smoke_max: number;
+    };
+    consensus: {
+      camera_positive: boolean;
+      thermometer_positive: boolean;
+      smoke_positive: boolean;
+      positive_count: number;
+      decision: string;
+    };
+  };
+  site_risk: {
+    score: number;
+    level: RiskLevel;
+    source: string;
+  };
+}
 
 export interface WsEvent {
   type: WsEventType;

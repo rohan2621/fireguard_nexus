@@ -82,6 +82,7 @@ async def trigger_demo_scenario(body: DemoScenarioIn, repo: Repository = Depends
             slope_deg=site.slope_deg,
             month=4,  # Peak Nepal fire season for demo clarity
             confirmed_detection_15m=confirmed_det,
+            is_real_fire=confirmed_det,
         )
     )
 
@@ -126,7 +127,15 @@ async def trigger_demo_scenario(body: DemoScenarioIn, repo: Repository = Depends
             await ws_manager.broadcast(
                 "alert",
                 site.id,
-                {"alert_id": a.id, "channel": a.channel, "recipient": a.recipient, "status": a.status, "risk_level": a.risk_level},
+                {
+                    "alert_id": a.id,
+                    "channel": a.channel,
+                    "recipient": a.recipient,
+                    "status": a.status,
+                    "risk_level": a.risk_level,
+                    "audio_url": a.payload.get("audio_url"),
+                    "aspects_check": a.payload.get("aspects_check"),
+                },
             )
 
     return {

@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Bell, CheckCircle2, Download, Phone, MessageSquare } from "lucide-react";
-import { apiClient } from "@/api/client";
+import { Bell, CheckCircle2, Download, Phone, MessageSquare, Volume2 } from "lucide-react";
+import { apiClient, API_BASE_URL } from "@/api/client";
 import { EmptyState, RiskBadge, Skeleton } from "@/components/ui/Primitives";
 import { useAppStore } from "@/store/useAppStore";
 
@@ -46,14 +46,14 @@ export function AlertsPage() {
   };
 
   const statusChip: Record<string, string> = {
-    dry_run: "border-amber-400/40 bg-amber-400/15 text-amber-300",
-    sent: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
-    failed: "border-red-500/40 bg-red-500/15 text-red-300",
-    acked: "border-sky-400/40 bg-sky-400/15 text-sky-300",
+    dry_run: "border-amber-500/35 bg-amber-500/12 text-amber-700 dark:text-amber-300",
+    sent: "border-emerald-500/35 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
+    failed: "border-red-500/35 bg-red-500/12 text-red-700 dark:text-red-300",
+    acked: "border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300",
   };
 
   return (
-    <div className="mx-auto max-w-6xl p-4 sm:p-6 space-y-5">
+    <div className="mx-auto max-w-6xl p-6 sm:p-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-fgtext">Alerts Timeline</h1>
@@ -127,14 +127,14 @@ export function AlertsPage() {
                       {a.channel}
                     </span>
                     <span
-                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase font-mono-num ${
+                      className={`rounded-[3px] border px-2.5 py-0.5 text-[10px] font-bold uppercase font-mono-num ${
                         statusChip[a.status] ?? statusChip.dry_run
                       }`}
                     >
                       {a.status}
                     </span>
                     {a.status === "dry_run" && (
-                      <span className="text-[11px] font-medium text-amber-300">
+                      <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
                         {t("labels.dryRunNotice")}
                       </span>
                     )}
@@ -149,6 +149,26 @@ export function AlertsPage() {
                   )}
                   {typeof a.payload?.message_ne === "string" && (
                     <p className="text-xs text-fgmuted">{a.payload.message_ne}</p>
+                  )}
+
+                  {a.channel === "call" && typeof a.payload?.audio_url === "string" && (
+                    <div className="pt-1 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          new Audio(`${API_BASE_URL}${String(a.payload.audio_url)}`).play().catch(() => {});
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-[3px] border border-accent/40 bg-accent/10 px-2.5 py-1 text-[11px] font-semibold text-accent hover:bg-accent/20"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" />
+                        Play Kokoro Voice Call
+                      </button>
+                      {typeof a.payload?.voice_model === "string" && (
+                        <span className="text-[10px] font-mono-num text-fgmuted">
+                          Voice: {a.payload.voice_model}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
 

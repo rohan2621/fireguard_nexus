@@ -11,9 +11,11 @@ import { SitesPage } from "@/pages/SitesPage";
 import { AlertsPage } from "@/pages/AlertsPage";
 import { DevicesPage } from "@/pages/DevicesPage";
 import { SimulationPage } from "@/pages/SimulationPage";
+import { StreamsPage } from "@/pages/StreamsPage";
 import { AuthoritiesPage } from "@/pages/AuthoritiesPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { PhonePage } from "@/pages/PhonePage";
+import { DemoPage } from "@/pages/DemoPage";
 import { LoginPage } from "@/pages/LoginPage";
 
 export default function App() {
@@ -80,7 +82,16 @@ export default function App() {
             level: lvl === "EXTREME" ? "EXTREME" : "VERY_HIGH",
             siteId: ev.site_id,
           });
-          if (soundEnabled && "speechSynthesis" in window) {
+          if (ev.data.channel === "call" && typeof ev.data.audio_url === "string") {
+            const audio = new Audio(`${API_BASE_URL}${ev.data.audio_url}`);
+            audio.play().catch(() => {
+              if (soundEnabled && "speechSynthesis" in window) {
+                window.speechSynthesis.speak(
+                  new SpeechSynthesisUtterance(`Extreme fire alert at ${ev.site_id}. Calling ${String(ev.data.recipient ?? "authorities")}.`)
+                );
+              }
+            });
+          } else if (soundEnabled && "speechSynthesis" in window) {
             window.speechSynthesis.speak(
               new SpeechSynthesisUtterance(`Fire alert at ${ev.site_id}. Risk level ${lvl}.`)
             );
@@ -98,7 +109,7 @@ export default function App() {
   };
 
   return (
-    <AppShell sites={sites} onSwitchToDemo={refreshAll}>
+    <AppShell sites={sites} authorities={authorities} onSwitchToDemo={refreshAll}>
       <ErrorBoundary>
         <Routes>
           <Route
@@ -116,9 +127,11 @@ export default function App() {
           <Route path="/alerts" element={<AlertsPage />} />
           <Route path="/devices" element={<DevicesPage devices={devices} sites={sites} />} />
           <Route path="/simulation" element={<SimulationPage sites={sites} />} />
+          <Route path="/streams" element={<StreamsPage sites={sites} />} />
           <Route path="/authorities" element={<AuthoritiesPage authorities={authorities} sites={sites} />} />
           <Route path="/settings" element={<SettingsPage onModeChange={refreshAll} />} />
           <Route path="/phone" element={<PhonePage />} />
+          <Route path="/demo" element={<DemoPage />} />
           <Route path="/login" element={<LoginPage />} />
         </Routes>
       </ErrorBoundary>

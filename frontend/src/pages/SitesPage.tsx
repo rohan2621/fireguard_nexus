@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowUpDown, MapPin, Plus, Search, Trash2, X } from "lucide-react";
+import { ArrowUpDown, MapPin, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { apiClient } from "@/api/client";
 import type { DataMode, Device, Site } from "@/api/types";
 import { NepalFireMap } from "@/components/map/NepalFireMap";
@@ -19,6 +19,7 @@ export function SitesPage({ sites, devices }: { sites: Site[]; devices: Device[]
   const [levelFilter, setLevelFilter] = useState("ALL");
   const [sortAsc, setSortAsc] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState({
     name: "",
     district: "Chitwan",
@@ -54,14 +55,49 @@ export function SitesPage({ sites, devices }: { sites: Site[]; devices: Device[]
     addToast({ title: `${site.name} mode -> ${mode}`, level: "INFO" });
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openCreate = () => {
+    setEditingId(null);
+    setForm({
+      name: "",
+      district: "Chitwan",
+      province: "Bagmati",
+      lat: 27.62,
+      lon: 84.42,
+      elevation_m: 350,
+      slope_deg: 15,
+      data_mode: "hybrid",
+    });
+    setModalOpen(true);
+  };
+
+  const openEdit = (site: Site) => {
+    setEditingId(site.id);
+    setForm({
+      name: site.name,
+      district: site.district,
+      province: site.province,
+      lat: site.lat,
+      lon: site.lon,
+      elevation_m: site.elevation_m,
+      slope_deg: site.slope_deg,
+      data_mode: site.data_mode,
+    });
+    setModalOpen(true);
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim()) return;
-    await apiClient.createSite(form);
+    if (editingId) {
+      await apiClient.updateSite(editingId, form);
+      addToast({ title: `Updated ${form.name}`, level: "INFO" });
+    } else {
+      await apiClient.createSite(form);
+      addToast({ title: "Site created", level: "INFO" });
+    }
     await qc.invalidateQueries({ queryKey: ["sites"] });
     setModalOpen(false);
-    setForm({ ...form, name: "" });
-    addToast({ title: "Site created", level: "INFO" });
+    setEditingId(null);
   };
 
   const handleDelete = async (site: Site) => {
@@ -71,7 +107,7 @@ export function SitesPage({ sites, devices }: { sites: Site[]; devices: Device[]
   };
 
   return (
-    <div className="mx-auto max-w-7xl p-4 sm:p-6 space-y-5">
+    <div className="mx-auto max-w-7xl p-6 sm:p-8 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-fgtext">Monitored Forest Sites</h1>
@@ -81,7 +117,7 @@ export function SitesPage({ sites, devices }: { sites: Site[]; devices: Device[]
         </div>
         <button
           type="button"
-          onClick={() => setModalOpen(true)}
+          onClick={openCreate}
           className="focus-ring inline-flex items-center gap-2 rounded-ctrl bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover shadow-accentGlow"
         >
           <Plus className="h-4 w-4" />
@@ -178,12 +214,20 @@ export function SitesPage({ sites, devices }: { sites: Site[]; devices: Device[]
                       <RiskBadge level={s.current_risk_level} />
                     </div>
                   </td>
-                  <td className="px-4 py-3 text-right">
+                  <td className="px-4 py-3 text-right space-x-1">
+                    <button
+                      type="button"
+                      onClick={() => openEdit(s)}
+                      aria-label={`Edit ${s.name}`}
+                      className="rounded-ctrl p-1.5 text-fgmuted hover:bg-elevated hover:text-fgtext"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleDelete(s)}
                       aria-label={`Delete ${s.name}`}
-                      className="rounded-ctrl p-1.5 text-fgmuted hover:bg-red-500/15 hover:text-red-400"
+                      className="rounded-ctrl p-1.5 text-fgmuted hover:bg-red-500/15 hover:text-red-500"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -200,12 +244,14 @@ export function SitesPage({ sites, devices }: { sites: Site[]; devices: Device[]
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
           <div className="w-full max-w-2xl rounded-card border border-fgborder bg-surface p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold text-fgtext">Add Forest Monitoring Site</h2>
+              <h2 className="text-base font-bold text-fgtext">
+                {editingId ? "Edit Forest Monitoring Site" : "Add Forest Monitoring Site"}
+              </h2>
               <button type="button" onClick={() => setModalOpen(false)} className="text-fgmuted hover:text-fgtext">
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <form onSubmit={handleCreate} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <form onSubmit={handleSave} className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-3">
                 <input
                   required

@@ -94,6 +94,14 @@ export function NepalFireMap({
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), "bottom-right");
 
     map.on("click", (e) => {
+      const clusterFeatures = map.getLayer("site-clusters")
+        ? map.queryRenderedFeatures(e.point, { layers: ["site-clusters"] })
+        : [];
+      if (clusterFeatures.length > 0) {
+        const coords = (clusterFeatures[0].geometry as GeoJSON.Point).coordinates as [number, number];
+        map.flyTo({ center: coords, zoom: Math.min(10, map.getZoom() + 2.2), duration: 550 });
+        return;
+      }
       onMapClick?.(Number(e.lngLat.lat.toFixed(5)), Number(e.lngLat.lng.toFixed(5)));
     });
 
@@ -115,6 +123,69 @@ export function NepalFireMap({
     if (!map) return;
     map.setStyle(buildRasterStyle(theme, layers.satellite));
   }, [theme, layers.satellite]);
+
+  // MapLibre GeoJSON clustering when zoomed out (zoom < 7.2)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const geojson: GeoJSON.FeatureCollection = {
+      type: "FeatureCollection",
+      features: sites.map((s) => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [s.lon, s.lat] },
+        properties: { id: s.id, score: s.current_risk_score },
+      })),
+    };
+
+    const syncClusters = () => {
+      if (!map.isStyleLoaded()) return;
+      const existing = map.getSource("sites-cluster-src") as maplibregl.GeoJSONSource | undefined;
+      if (existing) {
+        existing.setData(geojson);
+        return;
+      }
+      map.addSource("sites-cluster-src", {
+        type: "geojson",
+        data: geojson,
+        cluster: true,
+        clusterMaxZoom: 7.2,
+        clusterRadius: 42,
+      });
+      map.addLayer({
+        id: "site-clusters",
+        type: "circle",
+        source: "sites-cluster-src",
+        filter: ["has", "point_count"],
+        maxzoom: 7.5,
+        paint: {
+          "circle-color": "#FF5A1F",
+          "circle-opacity": 0.88,
+          "circle-radius": ["step", ["get", "point_count"], 16, 5, 20, 12, 24],
+          "circle-stroke-width": 2,
+          "circle-stroke-color": "#FFFFFF",
+        },
+      });
+      map.addLayer({
+        id: "site-cluster-count",
+        type: "symbol",
+        source: "sites-cluster-src",
+        filter: ["has", "point_count"],
+        maxzoom: 7.5,
+        layout: {
+          "text-field": ["get", "point_count_abbreviated"],
+          "text-size": 12,
+        },
+        paint: { "text-color": "#FFFFFF" },
+      });
+    };
+
+    if (map.isStyleLoaded()) syncClusters();
+    map.on("styledata", syncClusters);
+    return () => {
+      map.off("styledata", syncClusters);
+    };
+  }, [sites, theme, layers.satellite]);
 
   // Fly to selected site smoothly
   useEffect(() => {

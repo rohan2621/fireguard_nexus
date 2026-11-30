@@ -1,10 +1,13 @@
 """Alerts endpoints (GET /alerts, POST /alerts/{id}/ack)."""
 
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 
 from app.api.deps import enforce_rate_limit, get_repo
+from app.config import get_settings
 from app.db.models import Alert
 from app.db.repository import Repository
 from app.schemas.api import AlertAckIn, AlertOut
@@ -34,3 +37,14 @@ async def ack_alert(
     alert.acked_by = body.acked_by if body else "duty-ranger"
     alert.acked_at = datetime.now(timezone.utc)
     return await repo.update_alert(alert)
+
+
+@router.get("/{alert_id}/audio")
+async def get_alert_voice_audio(alert_id: int, repo: Repository = Depends(get_repo)) -> FileResponse:
+    alert = await repo.get_alert(alert_id)
+    if not alert:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found")
+    wav_path = Path(get_settings().CALL_AUDIO_DIR) / f"call_{alert_id}.wav"
+    if not wav_path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Voice audio not generated for this alert")
+    return FileResponse(path=str(wav_path), media_type="audio/wav", filename=f"fireguard_call_{alert_id}.wav")

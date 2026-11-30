@@ -107,9 +107,9 @@ export function CommandCenterPage({
       />
 
       {/* Top-right Layer Toggles */}
-      <div className="pointer-events-none absolute right-3 top-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap justify-end gap-1.5">
-        <div className="pointer-events-auto glass-panel flex flex-wrap items-center gap-1 p-1.5 shadow-xl">
-          <span className="hidden sm:inline-flex items-center gap-1 px-2 text-[11px] font-semibold text-fgmuted">
+      <div className="pointer-events-none absolute right-4 top-4 z-10 flex max-w-[calc(100%-32px)] flex-wrap justify-end gap-2">
+        <div className="pointer-events-auto glass-panel flex flex-wrap items-center gap-1.5 p-2">
+          <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 text-[11px] font-semibold text-fgmuted">
             <Layers className="h-3.5 w-3.5 text-accent" />
             {t("layers.title")}
           </span>
@@ -121,10 +121,10 @@ export function CommandCenterPage({
                 type="button"
                 onClick={() => toggleLayer(item.key)}
                 className={cn(
-                  "focus-ring rounded-ctrl px-2.5 py-1 text-[11px] font-medium transition-all duration-200",
+                  "focus-ring rounded-xl px-3 py-1.5 text-[11px] font-medium transition-all duration-200",
                   on
                     ? "bg-accent text-white shadow-accentGlow"
-                    : "bg-surface/60 text-fgmuted hover:bg-elevated hover:text-fgtext"
+                    : "bg-surface/80 text-fgmuted hover:bg-elevated hover:text-fgtext"
                 )}
               >
                 {item.label}
@@ -135,7 +135,7 @@ export function CommandCenterPage({
       </div>
 
       {/* Left Floating KPI + Watchlist Panel */}
-      <div className="pointer-events-none absolute left-3 top-3 z-10 w-[calc(100%-24px)] sm:w-auto">
+      <div className="pointer-events-none absolute left-4 top-4 z-10 w-[calc(100%-32px)] sm:w-auto">
         <div className="pointer-events-auto">
           <KpiPanel sites={sites} stats={stats} loading={sitesLoading} />
         </div>
@@ -151,7 +151,7 @@ export function CommandCenterPage({
       />
 
       {/* Bottom Floating Live WebSocket Ticker */}
-      <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-10">
+      <div className="pointer-events-none absolute bottom-4 left-4 right-4 z-10">
         <div className="pointer-events-auto">
           <LiveTicker />
         </div>

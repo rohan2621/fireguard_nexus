@@ -12,9 +12,11 @@ const resources = {
         alerts: "Alerts",
         devices: "Devices",
         simulation: "Simulation",
+        streams: "CCTV / Video",
         authorities: "Authorities",
         settings: "Settings",
         phoneNode: "Phone Node",
+        demo: "Demo",
       },
       topbar: {
         searchPlaceholder: "Jump to site, page, or action...",
@@ -86,9 +88,11 @@ const resources = {
         alerts: "चेतावनीहरू",
         devices: "सेन्सर उपकरणहरू",
         simulation: "सिमुलेशन",
+        streams: "सीसीटीभी / भिडियो",
         authorities: "निकायहरू",
         settings: "सेटिङ्स",
         phoneNode: "फोन सेन्सर नोड",
+        demo: "डेमो",
       },
       topbar: {
         searchPlaceholder: "स्थल, पृष्ठ वा कार्य खोज्नुहोस्...",
