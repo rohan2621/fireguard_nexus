@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, X } from "lucide-react";
 import { Sidebar } from "./Sidebar";
-import { CallBar } from "./CallBar";
 import { TopBar } from "./TopBar";
 import { CommandPalette } from "./CommandPalette";
 import { apiClient } from "@/api/client";
@@ -74,8 +73,6 @@ export function AppShell({
 
         <main className="relative flex-1 min-h-0 overflow-auto">{children}</main>
       </div>
-
-      <CallBar authorities={authorities} sites={sites} />
 
       {/* Screen-edge pulse overlay on EXTREME alert */}
       {extremePulseActive && (

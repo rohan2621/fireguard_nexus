@@ -1,0 +1,369 @@
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Camera,
+  ExternalLink,
+  Play,
+  RefreshCw,
+  Smartphone,
+  Square,
+  Upload,
+  Usb,
+} from "lucide-react";
+import { apiClient, API_BASE_URL } from "@/api/client";
+import type { ExhibitionReadings, UsbPhoneStatus } from "@/api/types";
+import { useAppStore } from "@/store/useAppStore";
+
+interface Props {
+  siteId: string;
+  readings?: ExhibitionReadings;
+  usbPhone?: UsbPhoneStatus;
+  usbError: boolean;
+  onRefreshAll: () => void;
+}
+
+export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefreshAll }: Props) {
+  const addToast = useAppStore((s) => s.addToast);
+  const [camStreaming, setCamStreaming] = useState(false);
+  const [camNote, setCamNote] = useState("Ready — connect phone over USB or start laptop webcam");
+  const [frameTick, setFrameTick] = useState(0);
+  const [busyBridge, setBusyBridge] = useState(false);
+  const [bridgeNote, setBridgeNote] = useState<string | null>(null);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!camStreaming) return;
+    let stream: MediaStream | null = null;
+    let timer: number | null = null;
+
+    navigator.mediaDevices
+      ?.getUserMedia({ video: { facingMode: "environment" }, audio: false })
+      .then((s) => {
+        stream = s;
+        if (videoRef.current) videoRef.current.srcObject = s;
+        setCamNote("Streaming frames to YOLOv8 AI every 2s...");
+        timer = window.setInterval(() => {
+          const v = videoRef.current;
+          const c = canvasRef.current;
+          if (!v || !c || !v.videoWidth) return;
+          c.width = 480;
+          c.height = 360;
+          c.getContext("2d")?.drawImage(v, 0, 0, c.width, c.height);
+          c.toBlob(
+            async (blob) => {
+              if (!blob) return;
+              try {
+                const res = await apiClient.detectFire(blob, siteId, "smartphone-satellite");
+                setCamNote(
+                  `${res.prediction ?? "SCANNED"} • ${(res.confidence * 100).toFixed(1)}% (${res.provider ?? "ai"})`
+                );
+                setFrameTick((t) => t + 1);
+                onRefreshAll();
+              } catch {
+                // ignore transient frame error
+              }
+            },
+            "image/jpeg",
+            0.8
+          );
+        }, 2000);
+      })
+      .catch(() => {
+        setCamStreaming(false);
+        addToast({ title: "Camera access denied or unavailable", level: "HIGH" });
+      });
+
+    return () => {
+      if (timer) window.clearInterval(timer);
+      stream?.getTracks().forEach((tr) => tr.stop());
+    };
+  }, [camStreaming, siteId, addToast, onRefreshAll]);
+
+  const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const res = await apiClient.detectFire(file, siteId, "smartphone-satellite");
+      setCamNote(
+        `Scanned: ${res.prediction ?? "SCANNED"} • ${(res.confidence * 100).toFixed(1)}% (${res.provider ?? "ai"})`
+      );
+      setFrameTick((t) => t + 1);
+      onRefreshAll();
+      addToast({
+        title: `Camera AI: ${res.prediction ?? "Detected"}`,
+        description: `Confidence ${(res.confidence * 100).toFixed(1)}%`,
+        level: res.confirmed ? "EXTREME" : "INFO",
+      });
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  const connectUsbBridge = async (openOnPhone: boolean) => {
+    setBusyBridge(true);
+    setBridgeNote(null);
+    try {
+      const res = await apiClient.setupUsbCameraBridge(siteId, openOnPhone);
+      setBridgeNote(res.detail);
+      onRefreshAll();
+      addToast({
+        title: res.opened_on_phone ? "USB Phone Camera Launched" : "USB Camera Tunnel Active",
+        description: res.detail,
+        level: "INFO",
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to connect USB camera bridge";
+      setBridgeNote(msg);
+      addToast({ title: "USB Camera Bridge Error", description: msg, level: "HIGH" });
+    } finally {
+      setBusyBridge(false);
+    }
+  };
+
+  const cam = readings?.camera;
+  const ai = readings?.system_overview?.ai;
+  const aiEnabled = ai?.processing_enabled ?? true;
+  const [busyAiToggle, setBusyAiToggle] = useState(false);
+
+  const toggleAi = async () => {
+    setBusyAiToggle(true);
+    try {
+      const res = await apiClient.toggleAiProcessing(!aiEnabled);
+      onRefreshAll();
+      addToast({
+        title: res.processing_enabled ? "AI Image Processing Resumed" : "AI Image Processing Paused",
+        level: "INFO",
+      });
+    } finally {
+      setBusyAiToggle(false);
+    }
+  };
+
+  const confPct = cam?.has_reading && cam.confidence !== null ? Math.round(cam.confidence * 100) : null;
+  const frameImgUrl =
+    cam?.has_frame && cam.frame_url
+      ? `${API_BASE_URL}${cam.frame_url}?t=${frameTick}&ts=${cam.ts ?? ""}`
+      : null;
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-12">
+      {/* Left: Live Camera Feed & YOLOv8 Output */}
+      <div className="lg:col-span-7 rounded-[4px] border border-fgborder bg-surface p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Camera className="h-4 w-4 text-accent" />
+            <h2 className="text-sm font-bold uppercase tracking-wider text-fgtext">
+              Camera Sensor (YOLOv8 Fire Vision)
+            </h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`rounded-[3px] border px-2 py-0.5 text-[10px] font-bold font-mono-num ${
+                !aiEnabled
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
+                  : ai?.model_status === "YOLOV8_ONLINE"
+                    ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                    : "border-amber-500/40 bg-amber-500/10 text-amber-400"
+              }`}
+            >
+              {!aiEnabled ? "AI PAUSED" : ai?.model_status ?? "CHECKING"}
+              {ai?.last_inference_ms != null && aiEnabled ? ` • ${ai.last_inference_ms}ms` : ""}
+            </span>
+            <span
+              className={`rounded-[3px] border px-2.5 py-0.5 text-[10px] font-bold font-mono-num ${
+                cam?.prediction === "REAL_FIRE"
+                  ? "border-red-500/40 bg-red-500/10 text-red-400"
+                  : cam?.prediction === "SUSPECTED_FIRE"
+                    ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
+                    : cam?.has_reading
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                      : "border-fgborder bg-elevated text-fgmuted"
+              }`}
+            >
+              {cam?.prediction ?? "NO_DATA"}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-3 text-center">
+          <div className="rounded-[4px] border border-fgborder bg-elevated/60 p-3">
+            <div className="text-[10px] uppercase text-fgmuted">Fire Confidence</div>
+            <div className="mt-1 text-2xl font-bold font-mono-num text-fgtext">
+              {confPct !== null ? `${confPct}%` : "--"}
+            </div>
+          </div>
+          <div className="rounded-[4px] border border-fgborder bg-elevated/60 p-3">
+            <div className="text-[10px] uppercase text-fgmuted">Flame Boxes</div>
+            <div className="mt-1 text-2xl font-bold font-mono-num text-fgtext">
+              {cam?.has_reading ? cam.boxes_count : "--"}
+            </div>
+          </div>
+          <div className="rounded-[4px] border border-fgborder bg-elevated/60 p-3">
+            <div className="text-[10px] uppercase text-fgmuted">Confirmed</div>
+            <div className="mt-1 text-2xl font-bold font-mono-num text-fgtext">
+              {cam?.has_reading ? (cam.confirmed ? "YES" : "NO") : "--"}
+            </div>
+          </div>
+        </div>
+
+        <div className="relative aspect-video w-full overflow-hidden rounded-[4px] border border-fgborder bg-elevated flex items-center justify-center">
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted
+            className={`h-full w-full object-cover ${camStreaming ? "block" : "hidden"}`}
+          />
+          {!camStreaming && frameImgUrl ? (
+            <img src={frameImgUrl} alt="Latest YOLOv8 camera detection" className="h-full w-full object-cover" />
+          ) : null}
+          {!camStreaming && !frameImgUrl ? (
+            <div className="p-6 text-center text-xs text-fgmuted space-y-1.5">
+              <Smartphone className="h-7 w-7 mx-auto text-fgmuted/60" />
+              <div className="font-semibold text-fgtext">No real camera frame captured yet</div>
+              <div>Connect your USB phone camera, start laptop webcam, or upload a test frame.</div>
+            </div>
+          ) : null}
+        </div>
+        <canvas ref={canvasRef} className="hidden" />
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-num text-fgmuted">
+          <span className="truncate">{camNote}</span>
+          <span>{cam?.ts ? `Last frame: ${new Date(cam.ts).toLocaleTimeString()}` : "Awaiting frame"}</span>
+        </div>
+
+        <div className="flex flex-wrap gap-2 pt-2 border-t border-fgborder">
+          <button
+            type="button"
+            onClick={() => setCamStreaming((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-[3px] px-3 py-2 text-xs font-semibold text-white ${
+              camStreaming ? "bg-red-600 hover:bg-red-700" : "bg-accent hover:bg-accent-hover"
+            }`}
+          >
+            {camStreaming ? <Square className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            {camStreaming ? "Stop Webcam" : "Start Webcam Feed"}
+          </button>
+
+          <input ref={fileInputRef} type="file" accept="image/*" onChange={handleUploadImage} className="hidden" />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-[3px] border border-fgborder bg-elevated px-3 py-2 text-xs font-medium text-fgtext hover:border-accent/50"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Upload Frame
+          </button>
+
+          <a
+            href={`${API_BASE_URL}/satellite-cam?site_id=${encodeURIComponent(siteId)}`}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-[3px] border border-fgborder bg-elevated px-3 py-2 text-xs font-medium text-fgmuted hover:text-fgtext"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            Open /satellite-cam
+          </a>
+
+          <button
+            type="button"
+            disabled={busyAiToggle}
+            onClick={toggleAi}
+            className={`ml-auto inline-flex items-center gap-1.5 rounded-[3px] border px-3 py-2 text-xs font-semibold ${
+              aiEnabled
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
+                : "border-amber-500/40 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
+            }`}
+          >
+            {aiEnabled ? "Pause AI Processing" : "Resume AI Processing"}
+          </button>
+        </div>
+      </div>
+
+      {/* Right: USB Android Phone Camera Bridge */}
+      <div className="lg:col-span-5 rounded-[4px] border border-fgborder bg-surface p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Usb className="h-4 w-4 text-sky-600" />
+            <h3 className="text-sm font-bold uppercase tracking-wider text-fgtext">
+              USB Mobile Camera Link
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={onRefreshAll}
+            title="Refresh USB connection"
+            className="rounded-[3px] border border-fgborder bg-elevated p-1.5 text-fgmuted hover:text-fgtext"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="rounded-[4px] border border-fgborder bg-elevated/50 p-3.5 space-y-2 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-fgmuted">USB Status</span>
+            {usbPhone?.connected ? (
+              <span className="font-mono-num font-bold text-emerald-600">
+                CONNECTED ({usbPhone.model ?? "Android"})
+              </span>
+            ) : (
+              <span className="font-mono-num font-bold text-amber-600">
+                {usbError ? "ERROR" : (usbPhone?.state ?? "CHECKING").toUpperCase()}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-fgmuted">Battery / SIM</span>
+            <span className="font-mono-num text-fgtext">
+              {usbPhone?.battery_level !== null && usbPhone?.battery_level !== undefined
+                ? `${usbPhone.battery_level}%`
+                : "--"}{" "}
+              / {usbPhone?.carrier ?? "--"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-fgmuted">USB Tunnel (tcp:8000)</span>
+            <span
+              className={`font-mono-num font-bold ${
+                usbPhone?.camera_bridge_ready ? "text-emerald-600" : "text-fgmuted"
+              }`}
+            >
+              {usbPhone?.camera_bridge_ready ? "ACTIVE" : "STANDBY"}
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-[3px] border border-fgborder bg-elevated/40 p-3 text-[11px] font-mono-num text-fgmuted">
+          {usbPhone?.hint ?? "Checking ADB USB connection..."}
+        </div>
+
+        <div className="space-y-2">
+          <button
+            type="button"
+            disabled={busyBridge || !usbPhone?.connected}
+            onClick={() => connectUsbBridge(true)}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-[3px] bg-accent px-4 py-2.5 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-50"
+          >
+            <Smartphone className="h-4 w-4" />
+            {busyBridge ? "Connecting USB Tunnel..." : "Connect USB Camera & Open on Phone"}
+          </button>
+          <button
+            type="button"
+            disabled={busyBridge || !usbPhone?.connected}
+            onClick={() => connectUsbBridge(false)}
+            className="w-full rounded-[3px] border border-fgborder bg-elevated px-3 py-2 text-xs font-medium text-fgtext hover:border-accent/50 disabled:opacity-50"
+          >
+            Bind USB Port Only (adb reverse tcp:8000)
+          </button>
+        </div>
+
+        {bridgeNote && (
+          <div className="rounded-[3px] border border-accent/30 bg-accent/5 px-3 py-2 text-[11px] font-mono-num text-accent">
+            {bridgeNote}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

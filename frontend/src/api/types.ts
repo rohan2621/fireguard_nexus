@@ -261,38 +261,107 @@ export type WsEventType =
   | "hotspot"
   | "device_status";
 
+export type SystemVerificationState =
+  | "NORMAL"
+  | "IMAGE_WARNING"
+  | "SENSOR_WARNING"
+  | "POSSIBLE_FIRE"
+  | "FIRE_CONFIRMED"
+  | "SENSOR_OFFLINE"
+  | "CAMERA_OFFLINE"
+  | "SYSTEM_ERROR";
+
+export interface SerialBridgeStatus {
+  connected: boolean;
+  port: string | null;
+  baud: number;
+  packets_received: number;
+  invalid_packets: number;
+  last_packet_at: string | null;
+  last_error: string | null;
+  last_reading?: Record<string, unknown> | null;
+  available_ports: Array<{
+    port: string;
+    description: string;
+    hwid: string;
+    likely_arduino: string;
+  }>;
+}
+
+export interface AiDetectorStatus {
+  model_loaded: boolean;
+  model_status: string;
+  provider: string;
+  weights_path: string;
+  processing_enabled: boolean;
+  frames_processed: number;
+  last_inference_ms: number | null;
+  last_processed_at: string | null;
+  last_error: string | null;
+}
+
+export interface ExhibitionConfig {
+  camera_warn_conf: number;
+  camera_confirm_conf: number;
+  temp_threshold_c: number;
+  humidity_dry_threshold_pct: number;
+  smoke_threshold_raw: number;
+  sensor_stale_minutes: number;
+  camera_stale_minutes: number;
+  demo_mode?: boolean;
+}
+
+export interface ExhibitionEventItem {
+  kind: "detection" | "telemetry" | "alert";
+  id: string;
+  ts: string;
+  title: string;
+  detail: string;
+  status: string;
+  mock: boolean;
+}
+
 export interface ExhibitionReadings {
   site_id: string;
   site_name: string;
   camera: {
-    camera_id: string;
-    confidence: number;
+    has_reading: boolean;
+    camera_id: string | null;
+    confidence: number | null;
     confirmed: boolean;
-    prediction: "REAL_FIRE" | "SUSPECTED_FIRE" | "NO_FIRE";
+    prediction: "REAL_FIRE" | "SUSPECTED_FIRE" | "NO_FIRE" | "NO_DATA";
     mock: boolean;
     boxes_count: number;
     has_frame: boolean;
     frame_url?: string | null;
+    camera_fresh?: boolean;
     ts?: string | null;
   };
   thermometer: {
-    device_id: string;
-    temperature_c: number;
-    humidity_pct: number;
-    wind_speed_ms: number;
+    has_reading: boolean;
+    device_id: string | null;
+    temperature_c: number | null;
+    humidity_pct: number | null;
+    wind_speed_ms: number | null;
     heat_spike: boolean;
     sensor_fresh: boolean;
     ts?: string | null;
   };
   smoke_detector: {
-    device_id: string;
-    smoke_raw: number;
+    has_reading: boolean;
+    device_id: string | null;
+    smoke_raw: number | null;
     smoke_detected: boolean;
     ts?: string | null;
   };
   calculated_risk: {
     score: number;
     level: RiskLevel;
+    system_state?: SystemVerificationState;
+    decision_explanation?: string;
+    active_sensors: number;
+    active_max: number;
+    real_fire: boolean;
     breakdown: {
       camera_pts: number;
       camera_max: number;
@@ -309,11 +378,54 @@ export interface ExhibitionReadings {
       decision: string;
     };
   };
+  thresholds?: ExhibitionConfig;
+  system_overview?: {
+    operational_status: string;
+    demo_mode: boolean;
+    arduino_connected: boolean;
+    arduino_port: string | null;
+    ai: AiDetectorStatus;
+    last_image_at: string | null;
+    last_sensor_at: string | null;
+  };
   site_risk: {
     score: number;
     level: RiskLevel;
     source: string;
   };
+}
+
+export interface UsbPhoneStatus {
+  adb_installed: boolean;
+  adb_path: string | null;
+  connected: boolean;
+  state: "connected" | "unauthorized" | "offline" | "disconnected" | "adb_missing" | "adb_error";
+  serial: string | null;
+  model: string | null;
+  device_name: string | null;
+  battery_level: number | null;
+  carrier: string | null;
+  reverse_ports: string[];
+  camera_bridge_ready: boolean;
+  phone_camera_url: string;
+  auto_call: {
+    enabled: boolean;
+    phone_number: string;
+    cooldown_sec: number;
+    last_result?: string | null;
+  };
+  hint: string;
+}
+
+export interface UsbCameraBridgeResult {
+  ok: boolean;
+  serial: string;
+  model: string | null;
+  phone_camera_url: string;
+  ip_webcam_local_url: string;
+  reverse_ports: string[];
+  opened_on_phone: boolean;
+  detail: string;
 }
 
 export interface WsEvent {

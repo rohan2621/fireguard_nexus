@@ -127,9 +127,8 @@ export function AlertsPage() {
                       {a.channel}
                     </span>
                     <span
-                      className={`rounded-[3px] border px-2.5 py-0.5 text-[10px] font-bold uppercase font-mono-num ${
-                        statusChip[a.status] ?? statusChip.dry_run
-                      }`}
+                      className={`rounded-[3px] border px-2.5 py-0.5 text-[10px] font-bold uppercase font-mono-num ${statusChip[a.status] ?? statusChip.dry_run
+                        }`}
                     >
                       {a.status}
                     </span>
@@ -156,7 +155,7 @@ export function AlertsPage() {
                       <button
                         type="button"
                         onClick={() => {
-                          new Audio(`${API_BASE_URL}${String(a.payload.audio_url)}`).play().catch(() => {});
+                          new Audio(`${API_BASE_URL}${String(a.payload.audio_url)}`).play().catch(() => { });
                         }}
                         className="inline-flex items-center gap-1.5 rounded-[3px] border border-accent/40 bg-accent/10 px-2.5 py-1 text-[11px] font-semibold text-accent hover:bg-accent/20"
                       >

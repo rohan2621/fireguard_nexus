@@ -1,9 +1,11 @@
 """Vision fire/smoke detection behind Detector interface (YOLOv8, free Roboflow/Gemini APIs, + honest mock fallback)."""
 
+from datetime import datetime, timezone
 import base64
 import io
 import json
 import os
+import time
 import uuid
 from abc import ABC, abstractmethod
 from collections import defaultdict
@@ -61,19 +63,48 @@ class YoloDetector(Detector):
         self.settings = get_settings()
         self._model: Any = None
         self._mock_mode: bool = True
+        self._model_status: str = "MODEL_OFFLINE"
+        self.processing_enabled: bool = True
+        self.frames_processed: int = 0
+        self.last_inference_ms: Optional[float] = None
+        self.last_processed_at: Optional[str] = None
+        self.last_error: Optional[str] = None
         self._consecutive_counts: Dict[str, int] = defaultdict(int)
         self._miss_counts: Dict[str, int] = defaultdict(int)
         self._ema_conf: Dict[str, float] = defaultdict(float)
+
+    def get_status(self) -> Dict[str, Any]:
+        return {
+            "model_loaded": not self._mock_mode,
+            "model_status": "DEMO_CV_FALLBACK" if self._mock_mode else self._model_status,
+            "provider": (
+                "mock_flame_cv"
+                if self._mock_mode
+                else ("yolov8" if self._model is not None else self.settings.VISION_PROVIDER)
+            ),
+            "weights_path": self.settings.YOLO_WEIGHTS_PATH,
+            "processing_enabled": self.processing_enabled,
+            "frames_processed": self.frames_processed,
+            "last_inference_ms": self.last_inference_ms,
+            "last_processed_at": self.last_processed_at,
+            "last_error": self.last_error,
+        }
+
+    def set_processing_enabled(self, enabled: bool) -> Dict[str, Any]:
+        self.processing_enabled = bool(enabled)
+        return self.get_status()
 
     def load(self) -> None:
         os.makedirs(self.settings.ANNOTATED_IMAGE_DIR, exist_ok=True)
         provider = self.settings.VISION_PROVIDER.strip().lower()
         if provider == "roboflow" and self.settings.ROBOFLOW_API_KEY:
             self._mock_mode = False
+            self._model_status = "ROBOFLOW_ONLINE"
             logger.info("Vision configured to use Roboflow Hosted Inference API", extra={"extra_data": {"model": self.settings.ROBOFLOW_MODEL_ID}})
             return
         if provider == "gemini" and self.settings.GEMINI_API_KEY:
             self._mock_mode = False
+            self._model_status = "GEMINI_ONLINE"
             logger.info("Vision configured to use Gemini Vision API (gemini-2.5-flash)")
             return
 
@@ -84,12 +115,16 @@ class YoloDetector(Detector):
                 extra={"extra_data": {"weights_path": str(weights)}},
             )
             self._mock_mode = True
+            self._model_status = "MODEL_OFFLINE"
+            self.last_error = f"Weights file not found at {weights}"
             return
         try:
             from ultralytics import YOLO  # type: ignore
 
             self._model = YOLO(str(weights))
             self._mock_mode = False
+            self._model_status = "YOLOV8_ONLINE"
+            self.last_error = None
             logger.info("Loaded YOLOv8 fire detection weights", extra={"extra_data": {"weights_path": str(weights)}})
         except Exception as exc:
             logger.warning(
@@ -97,6 +132,8 @@ class YoloDetector(Detector):
                 extra={"extra_data": {"error": str(exc)}},
             )
             self._mock_mode = True
+            self._model_status = "MODEL_OFFLINE"
+            self.last_error = str(exc)
 
     def reset_streak(self, site_id: Optional[str], camera_id: str = "cam-default") -> None:
         key = f"{site_id or 'global'}:{camera_id}"
@@ -180,6 +217,7 @@ class YoloDetector(Detector):
     def detect(
         self, image_bytes: bytes, site_id: Optional[str] = None, camera_id: str = "cam-default"
     ) -> DetectionOutput:
+        t0 = time.perf_counter()
         img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
         w, h = img.size
         provider = self.settings.VISION_PROVIDER.strip().lower()
@@ -200,16 +238,22 @@ class YoloDetector(Detector):
                 used_mock = False
                 used_provider = "gemini"
         elif not self._mock_mode and self._model is not None:
-            results = self._model.predict(img, conf=0.25, verbose=False)
-            for r in results:
-                for b in r.boxes:
-                    conf = float(b.conf[0])
-                    cls_id = int(b.cls[0])
-                    label = str(r.names.get(cls_id, "fire"))
-                    x1, y1, x2, y2 = [float(v) for v in b.xyxy[0].tolist()]
-                    boxes.append(DetectionBox(label=label, confidence=round(conf, 3), x1=x1, y1=y1, x2=x2, y2=y2))
-            used_mock = False
-            used_provider = "yolov8"
+            try:
+                results = self._model.predict(img, conf=0.25, verbose=False)
+                for r in results:
+                    for b in r.boxes:
+                        conf = float(b.conf[0])
+                        cls_id = int(b.cls[0])
+                        label = str(r.names.get(cls_id, "fire"))
+                        x1, y1, x2, y2 = [float(v) for v in b.xyxy[0].tolist()]
+                        boxes.append(DetectionBox(label=label, confidence=round(conf, 3), x1=x1, y1=y1, x2=x2, y2=y2))
+                used_mock = False
+                used_provider = "yolov8"
+                self.last_error = None
+            except Exception as exc:
+                self.last_error = f"YOLOv8 inference error: {exc}"
+                logger.warning("YOLOv8 inference failed; falling back cleanly", extra={"extra_data": {"error": str(exc)}})
+                used_mock = True
 
         if used_mock:
             used_provider = "mock_flame_cv"
@@ -287,6 +331,18 @@ class YoloDetector(Detector):
         out_name = f"det_{uuid.uuid4().hex[:10]}.jpg"
         out_path = str(Path(self.settings.ANNOTATED_IMAGE_DIR) / out_name)
         img.save(out_path, format="JPEG")
+
+        # Keep annotated image cache bounded to newest 120 frames
+        try:
+            files = sorted(Path(self.settings.ANNOTATED_IMAGE_DIR).glob("det_*.jpg"), key=lambda p: p.stat().st_mtime)
+            for stale_file in files[:-120]:
+                stale_file.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+        self.frames_processed += 1
+        self.last_inference_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        self.last_processed_at = datetime.now(timezone.utc).isoformat()
 
         return DetectionOutput(
             boxes=boxes,

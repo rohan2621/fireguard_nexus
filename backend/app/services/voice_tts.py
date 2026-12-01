@@ -102,15 +102,8 @@ def synthesize_to_file(
         return None
 
 
-def synthesize_call_audio(alert_id: int, script: str, voice_id: Optional[str] = None, speed: float = 1.02) -> Optional[str]:
-    """Synthesize an emergency voice call WAV file for an Alert row."""
-    settings = get_settings()
-    out_path = Path(settings.CALL_AUDIO_DIR) / f"call_{alert_id}.wav"
-    return synthesize_to_file(script, out_path, voice_id=voice_id, speed=speed)
-
-
 def synthesize_preview_bytes(script: str, voice_id: Optional[str] = None, speed: float = 1.02) -> Optional[bytes]:
-    """Synthesize temporary preview WAV bytes for the Call Bar voice selector."""
+    """Synthesize temporary WAV bytes for Demo Voice Agent."""
     settings = get_settings()
     tmp_path = Path(settings.CALL_AUDIO_DIR) / f"preview_{uuid.uuid4().hex[:8]}.wav"
     res = synthesize_to_file(script, tmp_path, voice_id=voice_id, speed=speed)

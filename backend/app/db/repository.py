@@ -3,8 +3,8 @@
 import math
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
-from sqlalchemy import desc, func, select
+from typing import List, Optional, Tuple
+from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -52,7 +52,9 @@ class Repository(ABC):
     async def add_telemetry(self, row: Telemetry) -> Telemetry: ...
 
     @abstractmethod
-    async def get_latest_telemetry(self, site_id: str, source: Optional[str] = None) -> Optional[Telemetry]: ...
+    async def get_latest_telemetry(
+        self, site_id: str, source: Optional[str] = None, exclude_simulated: bool = False
+    ) -> Optional[Telemetry]: ...
 
     @abstractmethod
     async def get_telemetry_history(self, site_id: str, hours: int = 24) -> List[Telemetry]: ...
@@ -149,10 +151,14 @@ class SQLAlchemyRepository(Repository):
         await self.session.refresh(row)
         return row
 
-    async def get_latest_telemetry(self, site_id: str, source: Optional[str] = None) -> Optional[Telemetry]:
+    async def get_latest_telemetry(
+        self, site_id: str, source: Optional[str] = None, exclude_simulated: bool = False
+    ) -> Optional[Telemetry]:
         stmt = select(Telemetry).where(Telemetry.site_id == site_id)
         if source:
             stmt = stmt.where(Telemetry.source == source)
+        if exclude_simulated:
+            stmt = stmt.where(Telemetry.simulated == False)  # noqa: E712
         stmt = stmt.order_by(desc(Telemetry.ts), desc(Telemetry.id)).limit(1)
         res = await self.session.execute(stmt)
         return res.scalar_one_or_none()

@@ -278,3 +278,208 @@ def test_stream_upload_mp4_video_monitoring(client):
     stop = client.post(f"/api/v1/streams/{stream_id}/stop")
     assert stop.status_code == 200
     assert stop.json()["status"] == "stopped"
+
+
+def test_demo_only_usb_phone_integration(client, monkeypatch):
+    from types import SimpleNamespace
+    from app.services import usb_phone
+
+    settings = get_settings()
+    orig_demo = settings.DEMO_MODE
+
+    # 1. Non-demo /calls endpoint must be gone (404), and Demo USB/Voice endpoints must be 403 when DEMO_MODE=False
+    assert client.get("/api/v1/calls/voices").status_code == 404
+    settings.DEMO_MODE = False
+    try:
+        assert client.get("/api/v1/exhibition/usb-phone/status").status_code == 403
+        assert client.get("/api/v1/exhibition/voice/models").status_code == 403
+        assert (
+            client.post("/api/v1/exhibition/usb-phone/camera-bridge", json={"site_id": "site-chitwan-kasara"}).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/api/v1/exhibition/usb-phone/call",
+                json={"to_number": "+9779812345678", "site_id": "site-chitwan-kasara"},
+            ).status_code
+            == 403
+        )
+    finally:
+        settings.DEMO_MODE = orig_demo
+
+    # 2. Mock ADB subprocess responses in DEMO_MODE=True to verify real ADB command flow
+    settings.DEMO_MODE = True
+    monkeypatch.setattr(usb_phone, "find_adb_path", lambda: "adb.exe")
+
+    adb_calls = []
+
+    def fake_run(cmd, capture_output=True, text=True, timeout=8.0):
+        adb_calls.append(cmd)
+        joined = " ".join(cmd)
+        if "devices -l" in joined:
+            return SimpleNamespace(
+                returncode=0,
+                stdout="List of devices attached\nR58M123ABC device product:a52q model:SM_A525F device:a52q\n",
+                stderr="",
+            )
+        if "dumpsys battery" in joined:
+            return SimpleNamespace(returncode=0, stdout="  level: 84\n", stderr="")
+        if "gsm.operator.alpha" in joined:
+            return SimpleNamespace(returncode=0, stdout="Ncell\n", stderr="")
+        if "reverse --list" in joined:
+            return SimpleNamespace(returncode=0, stdout="UsbFfs tcp:8000 tcp:8000\n", stderr="")
+        if "resolve-activity" in joined:
+            return SimpleNamespace(returncode=0, stdout="name=com.android.server.telecom.components.UserCallActivity\n", stderr="")
+        if "dumpsys telecom" in joined:
+            return SimpleNamespace(returncode=0, stdout="CallTC@10 [Dec 1] SET_DIALING\n", stderr="")
+        return SimpleNamespace(returncode=0, stdout="Starting: Intent { ... }\n", stderr="")
+
+    monkeypatch.setattr(usb_phone.subprocess, "run", fake_run)
+
+    st = client.get("/api/v1/exhibition/usb-phone/status")
+    assert st.status_code == 200
+    sj = st.json()
+    assert sj["connected"] is True
+    assert sj["model"] == "SM A525F"
+    assert sj["battery_level"] == 84
+    assert sj["carrier"] == "Ncell"
+    assert sj["camera_bridge_ready"] is True
+
+    bridge = client.post(
+        "/api/v1/exhibition/usb-phone/camera-bridge",
+        json={"site_id": "site-chitwan-kasara", "open_on_phone": True},
+    )
+    assert bridge.status_code == 200
+    bj = bridge.json()
+    assert bj["ok"] is True
+    assert bj["opened_on_phone"] is True
+    assert any("reverse" in c and "tcp:8000" in c for c in adb_calls)
+
+    # 10-digit Nepal mobile normalizes to +977... and uses direct UserCallActivity component
+    call_r = client.post(
+        "/api/v1/exhibition/usb-phone/call",
+        json={
+            "to_number": "9812345678",
+            "recipient_name": "Exhibition Tester",
+            "site_id": "site-chitwan-kasara",
+        },
+    )
+    assert call_r.status_code == 200
+    cj = call_r.json()
+    assert cj["status"] == "sent"
+    assert cj["provider"] == "android_usb"
+    assert any(
+        "com.android.server.telecom/.components.UserCallActivity" in " ".join(c)
+        and "tel:+9779812345678" in " ".join(c)
+        for c in adb_calls
+    )
+
+    # Demo Voice Agent works in DEMO_MODE=True
+    vm = client.get("/api/v1/exhibition/voice/models")
+    assert vm.status_code == 200
+    assert len(vm.json()["voices"]) >= 5
+
+    va = client.post(
+        "/api/v1/exhibition/voice/ask",
+        json={"query": "status report", "site_id": "site-chitwan-kasara"},
+    )
+    assert va.status_code == 200
+    vaj = va.json()
+    assert "reply_text" in vaj and "Chitwan" in vaj["reply_text"]
+
+
+def test_exhibition_zero_fake_data_and_active_sensor_risk(client):
+    # Site with zero real sensor/camera readings must return nulls and 0 risk (never fake 26C/52%)
+    empty = client.get("/api/v1/exhibition/readings?site_id=site-bardiya-thakurdwara")
+    assert empty.status_code == 200
+    ej = empty.json()
+    assert ej["camera"]["has_reading"] is False
+    assert ej["camera"]["confidence"] is None
+    assert ej["thermometer"]["has_reading"] is False
+    assert ej["thermometer"]["temperature_c"] is None
+    assert ej["thermometer"]["humidity_pct"] is None
+    assert ej["smoke_detector"]["has_reading"] is False
+    assert ej["smoke_detector"]["smoke_raw"] is None
+    assert ej["calculated_risk"]["score"] == 0.0
+    assert ej["calculated_risk"]["active_sensors"] == 0
+    assert ej["calculated_risk"]["consensus"]["decision"] == "NO_REAL_SENSOR_DATA"
+
+    # Camera-only real fire (no thermometer/smoke) calculates risk strictly from camera (active_sensors == 1)
+    wildfire = Path("data/test_images/real_wildfire.jpg")
+    img_bytes = wildfire.read_bytes() if wildfire.exists() else _make_orange_fire_image()
+    det = client.post(
+        "/api/v1/detect",
+        data={"site_id": "site-bardiya-thakurdwara", "camera_id": "usb-mobile"},
+        files={"file": ("wildfire.jpg", img_bytes, "image/jpeg")},
+    )
+    assert det.status_code == 200
+
+    cam_only = client.get("/api/v1/exhibition/readings?site_id=site-bardiya-thakurdwara")
+    assert cam_only.status_code == 200
+    cj = cam_only.json()
+    assert cj["camera"]["has_reading"] is True
+    assert cj["thermometer"]["has_reading"] is False
+    assert cj["thermometer"]["temperature_c"] is None
+    assert cj["smoke_detector"]["has_reading"] is False
+    assert cj["calculated_risk"]["active_sensors"] == 1
+    assert cj["calculated_risk"]["score"] >= 60.0
+    assert cj["calculated_risk"]["real_fire"] is True
+
+
+def test_serial_parsing_ai_toggle_thresholds_and_events(client):
+    from app.services.serial_bridge import parse_arduino_json_line
+    from app.api.v1.exhibition import compute_exhibition_risk
+
+    # 1. Serial JSON parsing (normal, DHT failure without fake temp, malformed)
+    ok = parse_arduino_json_line('{"device_id":"arduino-uno-exhibition","dht_ok":true,"temperature_c":34.5,"humidity_pct":38,"smoke_raw":410}')
+    assert ok is not None and ok["temperature_c"] == 34.5 and ok["smoke_raw"] == 410
+
+    dht_fail = parse_arduino_json_line('{"device_id":"arduino-uno-exhibition","dht_ok":false,"temperature_c":null,"humidity_pct":null,"smoke_raw":320}')
+    assert dht_fail is not None and dht_fail["temperature_c"] is None and dht_fail["smoke_raw"] == 320
+
+    assert parse_arduino_json_line("not-json-garbage") is None
+    assert parse_arduino_json_line('{"temperature_c": "NaN"}') is None
+
+    # 2. Serial status/ports & graceful connect failure when disconnected
+    sp = client.get("/api/v1/exhibition/serial/ports")
+    assert sp.status_code == 200
+    assert "ports" in sp.json()
+    sc = client.post("/api/v1/exhibition/serial/connect", json={"port": "COM99", "baud": 9600})
+    assert sc.status_code == 400
+
+    # 3. Unsupported upload type rejected & AI pause/resume toggle enforced
+    bad_upload = client.post(
+        "/api/v1/detect",
+        data={"site_id": "site-chitwan-kasara", "camera_id": "cam-test"},
+        files={"file": ("bad.txt", b"hello", "text/plain")},
+    )
+    assert bad_upload.status_code == 415
+
+    paused = client.post("/api/v1/exhibition/ai/toggle", json={"enabled": False})
+    assert paused.status_code == 200 and paused.json()["processing_enabled"] is False
+    blocked = client.post(
+        "/api/v1/detect",
+        data={"site_id": "site-chitwan-kasara", "camera_id": "cam-test"},
+        files={"file": ("forest.jpg", _make_green_forest_image(), "image/jpeg")},
+    )
+    assert blocked.status_code == 409
+    resumed = client.post("/api/v1/exhibition/ai/toggle", json={"enabled": True})
+    assert resumed.status_code == 200 and resumed.json()["processing_enabled"] is True
+
+    # 4. All explicit verification states
+    assert compute_exhibition_risk(0.1, False, 24.0, 60.0, 100)["system_state"] == "NORMAL"
+    assert compute_exhibition_risk(0.45, False, 24.0, 60.0, 100)["system_state"] == "IMAGE_WARNING"
+    assert compute_exhibition_risk(0.1, False, 35.0, 30.0, 100)["system_state"] == "SENSOR_WARNING"
+    assert compute_exhibition_risk(0.7, False, 24.0, 60.0, 100)["system_state"] == "POSSIBLE_FIRE"
+    assert compute_exhibition_risk(0.7, True, 35.0, 30.0, 420)["system_state"] == "FIRE_CONFIRMED"
+    assert compute_exhibition_risk(None, False, 24.0, 60.0, 100, camera_fresh=False)["system_state"] == "CAMERA_OFFLINE"
+    assert compute_exhibition_risk(0.1, False, None, None, None, sensor_fresh=False)["system_state"] == "SENSOR_OFFLINE"
+
+    # 5. Configurable thresholds & event history endpoint
+    cfg_r = client.post("/api/v1/exhibition/config", json={"temp_threshold_c": 34.0, "smoke_threshold_raw": 350})
+    assert cfg_r.status_code == 200
+    assert cfg_r.json()["temp_threshold_c"] == 34.0
+
+    ev_r = client.get("/api/v1/exhibition/events?site_id=site-chitwan-kasara")
+    assert ev_r.status_code == 200
+    assert "events" in ev_r.json()

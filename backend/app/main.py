@@ -11,6 +11,7 @@ from app.db.seed import seed_database
 from app.db.session import AsyncSessionLocal, init_db
 from app.logging_config import get_logger, setup_logging
 from app.services.scheduler import start_scheduler, stop_scheduler
+from app.services.serial_bridge import get_serial_manager
 from app.services.vision import get_detector
 
 settings = get_settings()
@@ -32,6 +33,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        get_serial_manager().disconnect()
         stop_scheduler()
         logger.info("FireGuard Nexus shutdown complete")
 

@@ -82,16 +82,7 @@ export default function App() {
             level: lvl === "EXTREME" ? "EXTREME" : "VERY_HIGH",
             siteId: ev.site_id,
           });
-          if (ev.data.channel === "call" && typeof ev.data.audio_url === "string") {
-            const audio = new Audio(`${API_BASE_URL}${ev.data.audio_url}`);
-            audio.play().catch(() => {
-              if (soundEnabled && "speechSynthesis" in window) {
-                window.speechSynthesis.speak(
-                  new SpeechSynthesisUtterance(`Extreme fire alert at ${ev.site_id}. Calling ${String(ev.data.recipient ?? "authorities")}.`)
-                );
-              }
-            });
-          } else if (soundEnabled && "speechSynthesis" in window) {
+          if (soundEnabled && "speechSynthesis" in window) {
             window.speechSynthesis.speak(
               new SpeechSynthesisUtterance(`Fire alert at ${ev.site_id}. Risk level ${lvl}.`)
             );
@@ -131,7 +122,7 @@ export default function App() {
           <Route path="/authorities" element={<AuthoritiesPage authorities={authorities} sites={sites} />} />
           <Route path="/settings" element={<SettingsPage onModeChange={refreshAll} />} />
           <Route path="/phone" element={<PhonePage />} />
-          <Route path="/demo" element={<DemoPage />} />
+          <Route path="/demo/*" element={<DemoPage authorities={authorities} sites={sites} />} />
           <Route path="/login" element={<LoginPage />} />
         </Routes>
       </ErrorBoundary>

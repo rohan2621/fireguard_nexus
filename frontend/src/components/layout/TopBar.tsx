@@ -8,7 +8,6 @@ import {
   Maximize2,
   Menu,
   Moon,
-  PhoneCall,
   Search,
   Sun,
   Volume2,
@@ -28,8 +27,6 @@ export function TopBar({ onOpenMobileNav }: { onOpenMobileNav?: () => void }) {
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
   const soundEnabled = useAppStore((s) => s.soundEnabled);
   const setSoundEnabled = useAppStore((s) => s.setSoundEnabled);
-  const callBarOpen = useAppStore((s) => s.callBarOpen);
-  const toggleCallBar = useAppStore((s) => s.toggleCallBar);
   const user = useAppStore((s) => s.user);
   const setUser = useAppStore((s) => s.setUser);
 
@@ -125,21 +122,6 @@ export function TopBar({ onOpenMobileNav }: { onOpenMobileNav?: () => void }) {
           title="Switch English / नेपाली"
         >
           {language === "en" ? "EN / ने" : "ने / EN"}
-        </button>
-
-        <button
-          type="button"
-          onClick={toggleCallBar}
-          aria-label="Toggle Call Bar"
-          className={cn(
-            "focus-ring hidden lg:inline-flex items-center gap-1.5 rounded-[3px] border px-2.5 py-1.5 text-xs font-semibold transition-all duration-200",
-            callBarOpen
-              ? "bg-accent/12 text-accent border-accent/40"
-              : "bg-surface text-fgmuted border-fgborder hover:text-fgtext hover:bg-elevated"
-          )}
-        >
-          <PhoneCall className="h-3.5 w-3.5" />
-          <span>Call Bar</span>
         </button>
 
         <button

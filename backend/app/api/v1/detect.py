@@ -4,14 +4,20 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
 from app.api.deps import enforce_rate_limit, get_repo
+from app.api.v1.exhibition import record_usb_call_alert
+from app.config import get_settings
 from app.db.models import Detection, RiskSnapshot
 from app.db.repository import Repository
 from app.services.alerts import AlertService
 from app.services.risk import RiskInput, get_risk_model
+from app.services.usb_phone import maybe_auto_call_usb_for_demo
 from app.services.vision import get_detector
 from app.services.websocket import ws_manager
 
 router = APIRouter(tags=["vision"])
+
+
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
 
 
 @router.post("/detect", dependencies=[Depends(enforce_rate_limit)])
@@ -21,9 +27,23 @@ async def detect_fire(
     camera_id: str = Form(default="cam-default"),
     repo: Repository = Depends(get_repo),
 ) -> dict:
+    detector = get_detector()
+    if not detector.processing_enabled:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="AI image processing is currently stopped")
+
+    if file.content_type and not (
+        file.content_type.startswith("image/") or file.content_type == "application/octet-stream"
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Unsupported file type '{file.content_type}'. Upload an image (JPEG/PNG/WebP).",
+        )
+
     image_bytes = await file.read()
     if not image_bytes:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty image file")
+    if len(image_bytes) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Image exceeds 10 MB limit")
 
     site = None
     if site_id:
@@ -31,7 +51,6 @@ async def detect_fire(
         if not site:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Site not found")
 
-    detector = get_detector()
     try:
         res = detector.detect(image_bytes, site_id=site_id, camera_id=camera_id)
     except Exception as exc:
@@ -112,10 +131,26 @@ async def detect_fire(
                         "recipient": a.recipient,
                         "status": a.status,
                         "risk_level": a.risk_level,
-                        "audio_url": a.payload.get("audio_url"),
-                        "aspects_check": a.payload.get("aspects_check"),
                     },
                 )
+
+            if get_settings().DEMO_MODE:
+                script = f"FireGuard Demo Alert! Fire detected by mobile camera at {site.name}."
+                usb_res = await maybe_auto_call_usb_for_demo(site.id, script)
+                if usb_res is not None:
+                    await record_usb_call_alert(
+                        repo=repo,
+                        site_id=site.id,
+                        risk_level=pred.level,
+                        risk_score=pred.score,
+                        to_number="USB Auto-Call",
+                        recipient_name="Demo USB Phone",
+                        script=script,
+                        delivery_status=usb_res.status,
+                        provider=usb_res.provider,
+                        detail=usb_res.detail,
+                    )
+                    alerts_triggered += 1
 
     return {
         "detection_id": det_row.id,

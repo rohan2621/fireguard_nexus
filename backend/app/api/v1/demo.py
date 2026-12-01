@@ -133,8 +133,6 @@ async def trigger_demo_scenario(body: DemoScenarioIn, repo: Repository = Depends
                     "recipient": a.recipient,
                     "status": a.status,
                     "risk_level": a.risk_level,
-                    "audio_url": a.payload.get("audio_url"),
-                    "aspects_check": a.payload.get("aspects_check"),
                 },
             )
 

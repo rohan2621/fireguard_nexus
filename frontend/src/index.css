@@ -15,14 +15,14 @@
 }
 
 .dark {
-  --fg-bg: #0A0C10;
-  --fg-surface: #11141A;
-  --fg-elevated: #171B22;
-  --fg-border: rgba(255, 255, 255, 0.08);
-  --fg-text: #E8EAED;
-  --fg-muted: #8B93A1;
-  --fg-glass-bg: rgba(17, 20, 26, 0.76);
-  --fg-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  --fg-bg: #070B14;
+  --fg-surface: #0D1422;
+  --fg-elevated: #141E30;
+  --fg-border: rgba(148, 163, 184, 0.14);
+  --fg-text: #EDF2F7;
+  --fg-muted: #94A3B8;
+  --fg-glass-bg: rgba(13, 20, 34, 0.84);
+  --fg-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 
 * {

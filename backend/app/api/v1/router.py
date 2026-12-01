@@ -6,7 +6,6 @@ from app.api.v1 import (
     alerts,
     auth,
     authorities,
-    calls,
     demo,
     detect,
     devices,
@@ -28,7 +27,6 @@ api_router.include_router(telemetry.router)
 api_router.include_router(devices.router)
 api_router.include_router(authorities.router)
 api_router.include_router(alerts.router)
-api_router.include_router(calls.router)
 api_router.include_router(risk_grid.router)
 api_router.include_router(detect.router)
 api_router.include_router(demo.router)

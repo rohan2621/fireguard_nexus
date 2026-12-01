@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Camera, MessageSquare, PhoneCall, Radio, Server } from "lucide-react";
+import { Camera, MessageSquare, Radio, Server } from "lucide-react";
 import { apiClient } from "@/api/client";
 import { useAppStore } from "@/store/useAppStore";
 
@@ -10,13 +10,8 @@ export function SettingsPage({ onModeChange }: { onModeChange: () => void }) {
   const integrations = [
     {
       name: "SMS Delivery (Sparrow SMS / Twilio)",
-      desc: "Send bilingual English + Nepali emergency alerts to verified forest & fire officers.",
+      desc: "Send bilingual English + Nepali emergency SMS alerts to verified forest & fire officers.",
       icon: MessageSquare,
-    },
-    {
-      name: "Automated Phone Calls (Twilio Voice)",
-      desc: "Place automated voice-script calls to the nearest 2 active response stations.",
-      icon: PhoneCall,
     },
     {
       name: "LoRa Gateway (ChirpStack / TTN)",

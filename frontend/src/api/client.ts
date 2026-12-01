@@ -565,35 +565,17 @@ class ApiClient {
     return `${API_BASE_URL}/api/v1/streams/${streamId}/frame?t=${tick}`;
   }
 
-  async getVoiceModels(): Promise<{
+  async getDemoVoiceModels(): Promise<{
     ready: boolean;
     engine: string;
     default_voice: string;
-    notify_provider: string;
     voices: Array<{ id: string; name: string; lang: string }>;
   }> {
-    if (this.forceMock) {
-      return {
-        ready: true,
-        engine: "kokoro-82m-mock",
-        default_voice: "af_sarah",
-        notify_provider: "log",
-        voices: [
-          { id: "af_sarah", name: "Sarah (US Female)", lang: "en-us" },
-          { id: "af_nicole", name: "Nicole (US Female)", lang: "en-us" },
-          { id: "af_bella", name: "Bella (US Female)", lang: "en-us" },
-          { id: "am_adam", name: "Adam (US Male)", lang: "en-us" },
-          { id: "am_michael", name: "Michael (US Male)", lang: "en-us" },
-          { id: "bf_emma", name: "Emma (UK Female)", lang: "en-gb" },
-          { id: "bm_george", name: "George (UK Male)", lang: "en-gb" },
-        ],
-      };
-    }
-    return this.request("/calls/voices");
+    return this.request("/exhibition/voice/models");
   }
 
-  async previewVoiceBlob(script: string, voiceId: string, speed: number): Promise<Blob> {
-    const res = await fetch(`${API_BASE_URL}/api/v1/calls/preview`, {
+  async speakDemoVoiceBlob(script: string, voiceId: string, speed: number): Promise<Blob> {
+    const res = await fetch(`${API_BASE_URL}/api/v1/exhibition/voice/speak`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ script, voice_id: voiceId, speed }),
@@ -602,48 +584,145 @@ class ApiClient {
     return res.blob();
   }
 
-  async placeCall(input: {
-    to_number: string;
-    recipient_name: string;
+  async askDemoVoiceAgent(input: {
+    query: string;
     site_id?: string;
-    script: string;
-    voice_id: string;
-    speed: number;
+    voice_id?: string;
+    speed?: number;
+    usb_call_number?: string;
   }): Promise<{
-    alert_id: number;
     site_id: string;
-    recipient: string;
-    status: string;
-    provider?: string;
-    detail?: string;
+    query: string;
+    reply_text: string;
+    action_taken: string;
+    call_result?: { status: string; provider: string; detail: string; number: string } | null;
     voice_id: string;
+    kokoro_ready: boolean;
     audio_url?: string | null;
   }> {
-    if (this.forceMock) {
-      return {
-        alert_id: Date.now(),
-        site_id: input.site_id ?? "site-chitwan-kasara",
-        recipient: `${input.recipient_name} (${input.to_number})`,
-        status: "dry_run",
-        provider: "mock",
-        detail: "Frontend mock mode enabled",
-        voice_id: input.voice_id,
-        audio_url: null,
-      };
-    }
-    return this.request("/calls/place", { method: "POST", body: JSON.stringify(input) });
+    return this.request("/exhibition/voice/ask", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
   }
 
   async getExhibitionReadings(siteId = "site-chitwan-kasara"): Promise<ExhibitionReadings> {
     return this.request(`/exhibition/readings?site_id=${encodeURIComponent(siteId)}`);
   }
 
-  async evaluateExhibition(siteId = "site-chitwan-kasara"): Promise<{
+  async evaluateExhibition(
+    siteId = "site-chitwan-kasara",
+    options?: { allowCameraOnly?: boolean; usbCallNumber?: string }
+  ): Promise<{
     site_id: string;
     decision: string;
-    alerts_created: Array<{ id: number; channel: string; recipient: string; status: string }>;
+    alerts_created: Array<{
+      id: number;
+      channel: string;
+      recipient: string;
+      status: string;
+      provider?: string;
+      detail?: string;
+    }>;
   }> {
-    return this.request(`/exhibition/evaluate?site_id=${encodeURIComponent(siteId)}`, { method: "POST" });
+    const params = new URLSearchParams({ site_id: siteId });
+    if (options?.allowCameraOnly) params.set("allow_camera_only", "true");
+    if (options?.usbCallNumber?.trim()) params.set("usb_call_number", options.usbCallNumber.trim());
+    return this.request(`/exhibition/evaluate?${params.toString()}`, { method: "POST" });
+  }
+
+  async getUsbPhoneStatus(): Promise<import("./types").UsbPhoneStatus> {
+    return this.request("/exhibition/usb-phone/status");
+  }
+
+  async setupUsbCameraBridge(
+    siteId = "site-chitwan-kasara",
+    openOnPhone = true
+  ): Promise<import("./types").UsbCameraBridgeResult> {
+    return this.request("/exhibition/usb-phone/camera-bridge", {
+      method: "POST",
+      body: JSON.stringify({ site_id: siteId, open_on_phone: openOnPhone }),
+    });
+  }
+
+  async placeUsbPhoneCall(input: {
+    to_number: string;
+    recipient_name?: string;
+    site_id?: string;
+    script?: string;
+  }): Promise<{
+    alert_id: number;
+    site_id: string;
+    recipient: string;
+    status: string;
+    provider: string;
+    detail: string;
+  }> {
+    return this.request("/exhibition/usb-phone/call", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async setDemoUsbAutoCall(input: {
+    enabled: boolean;
+    phone_number: string;
+    cooldown_sec?: number;
+  }): Promise<{
+    enabled: boolean;
+    phone_number: string;
+    cooldown_sec: number;
+    last_result?: string | null;
+  }> {
+    return this.request("/exhibition/usb-phone/auto-call", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async getSerialStatus(): Promise<import("./types").SerialBridgeStatus> {
+    return this.request("/exhibition/serial/status");
+  }
+
+  async connectSerialPort(port?: string, baud = 9600): Promise<import("./types").SerialBridgeStatus> {
+    return this.request("/exhibition/serial/connect", {
+      method: "POST",
+      body: JSON.stringify({ port: port || null, baud }),
+    });
+  }
+
+  async disconnectSerialPort(): Promise<import("./types").SerialBridgeStatus> {
+    return this.request("/exhibition/serial/disconnect", { method: "POST" });
+  }
+
+  async toggleAiProcessing(enabled: boolean): Promise<import("./types").AiDetectorStatus> {
+    return this.request("/exhibition/ai/toggle", {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  async updateExhibitionConfig(
+    cfg: Partial<import("./types").ExhibitionConfig>
+  ): Promise<import("./types").ExhibitionConfig> {
+    return this.request("/exhibition/config", {
+      method: "POST",
+      body: JSON.stringify(cfg),
+    });
+  }
+
+  async toggleBackendDemoMode(enabled: boolean): Promise<{ demo_mode: boolean }> {
+    return this.request("/exhibition/demo-mode", {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  async getExhibitionEvents(
+    siteId = "site-chitwan-kasara",
+    limit = 25
+  ): Promise<{ site_id: string; events: import("./types").ExhibitionEventItem[] }> {
+    return this.request(`/exhibition/events?site_id=${encodeURIComponent(siteId)}&limit=${limit}`);
   }
 }
 

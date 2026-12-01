@@ -23,8 +23,6 @@ interface AppState {
   theme: "dark" | "light";
   language: "en" | "ne";
   sidebarCollapsed: boolean;
-  callBarOpen: boolean;
-  selectedVoiceId: string;
   selectedSiteId: string | null;
   commandPaletteOpen: boolean;
   wsState: WsConnectionState;
@@ -41,8 +39,6 @@ interface AppState {
   toggleTheme: () => void;
   setLanguage: (lang: "en" | "ne") => void;
   toggleSidebar: () => void;
-  toggleCallBar: () => void;
-  setSelectedVoiceId: (id: string) => void;
   setSelectedSiteId: (id: string | null) => void;
   setCommandPaletteOpen: (open: boolean) => void;
   setWsState: (state: WsConnectionState) => void;
@@ -59,11 +55,9 @@ interface AppState {
 }
 
 export const useAppStore = create<AppState>((set) => ({
-  theme: "light",
+  theme: "dark",
   language: "en",
   sidebarCollapsed: false,
-  callBarOpen: true,
-  selectedVoiceId: "af_sarah",
   selectedSiteId: null,
   commandPaletteOpen: false,
   wsState: "mock",
@@ -97,8 +91,6 @@ export const useAppStore = create<AppState>((set) => ({
     }),
   setLanguage: (language) => set({ language }),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
-  toggleCallBar: () => set((s) => ({ callBarOpen: !s.callBarOpen })),
-  setSelectedVoiceId: (selectedVoiceId) => set({ selectedVoiceId }),
   setSelectedSiteId: (selectedSiteId) => set({ selectedSiteId }),
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   setWsState: (wsState) => set({ wsState }),
