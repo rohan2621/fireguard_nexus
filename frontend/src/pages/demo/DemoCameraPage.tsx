@@ -10,7 +10,7 @@ import {
   Usb,
 } from "lucide-react";
 import { apiClient, API_BASE_URL } from "@/api/client";
-import type { ExhibitionReadings, UsbPhoneStatus } from "@/api/types";
+import type { DetectionBox, ExhibitionReadings, UsbPhoneStatus } from "@/api/types";
 import { useAppStore } from "@/store/useAppStore";
 
 interface Props {
@@ -28,10 +28,20 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
   const [frameTick, setFrameTick] = useState(0);
   const [busyBridge, setBusyBridge] = useState(false);
   const [bridgeNote, setBridgeNote] = useState<string | null>(null);
+  const [liveDetections, setLiveDetections] = useState<{
+    boxes: DetectionBox[];
+    frameWidth: number;
+    frameHeight: number;
+    confirmed: boolean;
+  } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setLiveDetections(null);
+  }, [siteId]);
 
   useEffect(() => {
     if (!camStreaming) return;
@@ -56,6 +66,12 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
               if (!blob) return;
               try {
                 const res = await apiClient.detectFire(blob, siteId, "smartphone-satellite");
+                setLiveDetections({
+                  boxes: res.boxes ?? [],
+                  frameWidth: res.frame_width ?? c.width,
+                  frameHeight: res.frame_height ?? c.height,
+                  confirmed: res.confirmed,
+                });
                 setCamNote(
                   `${res.prediction ?? "SCANNED"} • ${(res.confidence * 100).toFixed(1)}% (${res.provider ?? "ai"})`
                 );
@@ -78,6 +94,7 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
     return () => {
       if (timer) window.clearInterval(timer);
       stream?.getTracks().forEach((tr) => tr.stop());
+      setLiveDetections(null);
     };
   }, [camStreaming, siteId, addToast, onRefreshAll]);
 
@@ -86,6 +103,12 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
     if (!file) return;
     try {
       const res = await apiClient.detectFire(file, siteId, "smartphone-satellite");
+      setLiveDetections({
+        boxes: res.boxes ?? [],
+        frameWidth: res.frame_width ?? 480,
+        frameHeight: res.frame_height ?? 360,
+        confirmed: res.confirmed,
+      });
       setCamNote(
         `Scanned: ${res.prediction ?? "SCANNED"} • ${(res.confidence * 100).toFixed(1)}% (${res.provider ?? "ai"})`
       );
@@ -146,6 +169,25 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
     cam?.has_frame && cam.frame_url
       ? `${API_BASE_URL}${cam.frame_url}?t=${frameTick}&ts=${cam.ts ?? ""}`
       : null;
+  const overlayBoxes = camStreaming
+    ? (liveDetections?.boxes ?? [])
+    : (cam?.boxes ?? liveDetections?.boxes ?? []);
+  const overlayWidth = Math.max(
+    1,
+    camStreaming
+      ? (liveDetections?.frameWidth ?? 480)
+      : (cam?.frame_width ?? liveDetections?.frameWidth ?? 480)
+  );
+  const overlayHeight = Math.max(
+    1,
+    camStreaming
+      ? (liveDetections?.frameHeight ?? 360)
+      : (cam?.frame_height ?? liveDetections?.frameHeight ?? 360)
+  );
+  const warnThreshold = readings?.thresholds?.camera_warn_conf ?? 0.4;
+  const hasHotBox = overlayBoxes.some(
+    (b) => cam?.confirmed || liveDetections?.confirmed || b.confidence >= warnThreshold
+  );
 
   return (
     <div className="grid gap-5 lg:grid-cols-12">
@@ -208,16 +250,84 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
           </div>
         </div>
 
-        <div className="relative aspect-video w-full overflow-hidden rounded-[4px] border border-fgborder bg-elevated flex items-center justify-center">
+        <div
+          style={{ aspectRatio: `${overlayWidth} / ${overlayHeight}` }}
+          className={`relative max-h-[420px] w-full mx-auto overflow-hidden rounded-[4px] border bg-elevated flex items-center justify-center transition-all ${
+            hasHotBox
+              ? "border-red-500 shadow-[0_0_24px_rgba(239,68,68,0.35)]"
+              : "border-fgborder"
+          }`}
+        >
           <video
             ref={videoRef}
             autoPlay
             playsInline
             muted
-            className={`h-full w-full object-cover ${camStreaming ? "block" : "hidden"}`}
+            className={`h-full w-full object-fill ${camStreaming ? "block" : "hidden"}`}
           />
           {!camStreaming && frameImgUrl ? (
-            <img src={frameImgUrl} alt="Latest YOLOv8 camera detection" className="h-full w-full object-cover" />
+            <img src={frameImgUrl} alt="Latest YOLOv8 camera detection" className="h-full w-full object-fill" />
+          ) : null}
+          {(camStreaming || frameImgUrl) && overlayBoxes.length > 0 ? (
+            <svg
+              viewBox={`0 0 ${overlayWidth} ${overlayHeight}`}
+              preserveAspectRatio="none"
+              className="pointer-events-none absolute inset-0 h-full w-full"
+            >
+              {overlayBoxes.map((b, idx) => {
+                const bw = Math.max(8, b.x2 - b.x1);
+                const bh = Math.max(8, b.y2 - b.y1);
+                const hot = cam?.confirmed || liveDetections?.confirmed || b.confidence >= warnThreshold;
+                const stroke = hot ? "#ef4444" : "#f59e0b";
+                const corner = Math.max(8, Math.min(22, Math.min(bw, bh) * 0.25));
+                const badgeW = Math.max(78, Math.min(overlayWidth - b.x1, 130));
+                const badgeY = b.y1 > 22 ? b.y1 - 20 : b.y1 + 4;
+                return (
+                  <g key={`${b.label}-${idx}`}>
+                    <rect
+                      x={b.x1}
+                      y={b.y1}
+                      width={bw}
+                      height={bh}
+                      fill={stroke}
+                      fillOpacity={hot ? 0.16 : 0.1}
+                      stroke={stroke}
+                      strokeWidth={Math.max(2, overlayWidth * 0.006)}
+                    />
+                    <path
+                      d={[
+                        `M ${b.x1} ${b.y1 + corner} L ${b.x1} ${b.y1} L ${b.x1 + corner} ${b.y1}`,
+                        `M ${b.x1 + bw - corner} ${b.y1} L ${b.x1 + bw} ${b.y1} L ${b.x1 + bw} ${b.y1 + corner}`,
+                        `M ${b.x1} ${b.y1 + bh - corner} L ${b.x1} ${b.y1 + bh} L ${b.x1 + corner} ${b.y1 + bh}`,
+                        `M ${b.x1 + bw - corner} ${b.y1 + bh} L ${b.x1 + bw} ${b.y1 + bh} L ${b.x1 + bw} ${b.y1 + bh - corner}`,
+                      ].join(" ")}
+                      fill="none"
+                      stroke="#ffffff"
+                      strokeWidth={Math.max(2, overlayWidth * 0.006)}
+                      className={hot ? "animate-pulse" : undefined}
+                    />
+                    <rect
+                      x={b.x1}
+                      y={badgeY}
+                      width={badgeW}
+                      height={18}
+                      rx={2}
+                      fill={stroke}
+                    />
+                    <text
+                      x={b.x1 + 5}
+                      y={badgeY + 13}
+                      fill="#ffffff"
+                      fontSize={11}
+                      fontWeight="700"
+                      fontFamily="ui-monospace, SFMono-Regular, monospace"
+                    >
+                      {`${(b.label || "FIRE").toUpperCase()} ${Math.round(b.confidence * 100)}%`}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
           ) : null}
           {!camStreaming && !frameImgUrl ? (
             <div className="p-6 text-center text-xs text-fgmuted space-y-1.5">

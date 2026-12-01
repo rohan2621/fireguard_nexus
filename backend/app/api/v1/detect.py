@@ -57,7 +57,16 @@ async def detect_fire(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid image: {exc}")
 
     boxes_json = [
-        {"label": b.label, "confidence": b.confidence, "x1": b.x1, "y1": b.y1, "x2": b.x2, "y2": b.y2}
+        {
+            "label": b.label,
+            "confidence": b.confidence,
+            "x1": b.x1,
+            "y1": b.y1,
+            "x2": b.x2,
+            "y2": b.y2,
+            "frame_w": res.image_width,
+            "frame_h": res.image_height,
+        }
         for b in res.boxes
     ]
     det_row = await repo.add_detection(
@@ -165,6 +174,8 @@ async def detect_fire(
         "consecutive_hits": res.consecutive_hits,
         "confidence": res.max_confidence,
         "boxes": boxes_json,
+        "frame_width": res.image_width,
+        "frame_height": res.image_height,
         "annotated_image_path": res.annotated_image_path,
         "alerts_triggered": alerts_triggered,
     }

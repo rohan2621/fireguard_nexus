@@ -182,6 +182,8 @@ export interface DetectionBox {
   y1: number;
   x2: number;
   y2: number;
+  frame_w?: number;
+  frame_h?: number;
 }
 
 export interface DetectResult {
@@ -197,6 +199,8 @@ export interface DetectResult {
   consecutive_hits: number;
   confidence: number;
   boxes: DetectionBox[];
+  frame_width?: number;
+  frame_height?: number;
   annotated_image_path?: string | null;
   alerts_triggered: number;
 }
@@ -332,6 +336,9 @@ export interface ExhibitionReadings {
     prediction: "REAL_FIRE" | "SUSPECTED_FIRE" | "NO_FIRE" | "NO_DATA";
     mock: boolean;
     boxes_count: number;
+    boxes?: DetectionBox[];
+    frame_width?: number;
+    frame_height?: number;
     has_frame: boolean;
     frame_url?: string | null;
     camera_fresh?: boolean;

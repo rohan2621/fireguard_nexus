@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 import httpx
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from app.config import get_settings
 from app.logging_config import get_logger
@@ -44,6 +44,8 @@ class DetectionOutput:
     is_real_fire: bool = False
     is_real_model: bool = False
     prediction: str = "NO_FIRE"
+    image_width: int = 480
+    image_height: int = 360
 
 
 class Detector(ABC):
@@ -319,13 +321,46 @@ class YoloDetector(Detector):
         is_real_model = not used_mock
         prediction = "REAL_FIRE" if confirmed else ("SUSPECTED_FIRE" if raw_conf >= thresh else "NO_FIRE")
 
-        # Annotate image and save
-        draw = ImageDraw.Draw(img)
+        # Annotate image with high-contrast bounding box, corner brackets, highlight fill, and badge pill
+        rgba = img.convert("RGBA")
+        overlay = Image.new("RGBA", rgba.size, (0, 0, 0, 0))
+        ov_draw = ImageDraw.Draw(overlay)
+        try:
+            font = ImageFont.load_default(size=14)
+        except TypeError:
+            font = ImageFont.load_default()
+
         for box in boxes:
-            color = (255, 69, 0) if confirmed else ((255, 193, 7) if box.confidence >= thresh else (100, 180, 100))
-            draw.rectangle([box.x1, box.y1, box.x2, box.y2], outline=color, width=3)
-            tag = f"{box.label} {box.confidence:.2f}" + (" [MOCK]" if used_mock else f" [{used_provider}]")
-            draw.text((box.x1 + 4, max(0.0, box.y1 - 14)), tag, fill=color)
+            is_hot = confirmed or box.confidence >= thresh
+            color = (255, 59, 48) if confirmed else ((255, 165, 0) if box.confidence >= thresh else (34, 197, 94))
+            if is_hot:
+                ov_draw.rectangle([box.x1, box.y1, box.x2, box.y2], fill=(*color, 45))
+
+        rgba = Image.alpha_composite(rgba, overlay)
+        img = rgba.convert("RGB")
+        draw = ImageDraw.Draw(img)
+
+        for box in boxes:
+            color = (255, 59, 48) if confirmed else ((255, 165, 0) if box.confidence >= thresh else (34, 197, 94))
+            draw.rectangle([box.x1, box.y1, box.x2, box.y2], outline=color, width=4)
+
+            # Corner brackets for clear visual focus
+            bw = max(8.0, min(22.0, (box.x2 - box.x1) * 0.22))
+            bh = max(8.0, min(22.0, (box.y2 - box.y1) * 0.22))
+            for cx, cy, dx, dy in (
+                (box.x1, box.y1, 1, 1),
+                (box.x2, box.y1, -1, 1),
+                (box.x1, box.y2, 1, -1),
+                (box.x2, box.y2, -1, -1),
+            ):
+                draw.line([(cx, cy), (cx + dx * bw, cy)], fill=(255, 255, 255), width=4)
+                draw.line([(cx, cy), (cx, cy + dy * bh)], fill=(255, 255, 255), width=4)
+
+            tag = f"{box.label.upper()} {box.confidence * 100:.0f}%" + (" [MOCK]" if used_mock else f" [{used_provider}]")
+            ty = max(4.0, box.y1 - 22.0)
+            tb = draw.textbbox((box.x1 + 4, ty + 2), tag, font=font)
+            draw.rectangle([box.x1, ty, tb[2] + 6, tb[3] + 4], fill=color)
+            draw.text((box.x1 + 4, ty + 2), tag, fill=(255, 255, 255), font=font)
 
         os.makedirs(self.settings.ANNOTATED_IMAGE_DIR, exist_ok=True)
         out_name = f"det_{uuid.uuid4().hex[:10]}.jpg"
@@ -355,6 +390,8 @@ class YoloDetector(Detector):
             is_real_fire=is_real_fire,
             is_real_model=is_real_model,
             prediction=prediction,
+            image_width=w,
+            image_height=h,
         )
 
 

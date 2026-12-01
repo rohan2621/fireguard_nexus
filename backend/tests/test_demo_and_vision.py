@@ -413,11 +413,15 @@ def test_exhibition_zero_fake_data_and_active_sensor_risk(client):
         files={"file": ("wildfire.jpg", img_bytes, "image/jpeg")},
     )
     assert det.status_code == 200
+    det_json = det.json()
+    assert det_json["frame_width"] > 0 and det_json["frame_height"] > 0
 
     cam_only = client.get("/api/v1/exhibition/readings?site_id=site-bardiya-thakurdwara")
     assert cam_only.status_code == 200
     cj = cam_only.json()
     assert cj["camera"]["has_reading"] is True
+    assert isinstance(cj["camera"]["boxes"], list)
+    assert cj["camera"]["frame_width"] > 0 and cj["camera"]["frame_height"] > 0
     assert cj["thermometer"]["has_reading"] is False
     assert cj["thermometer"]["temperature_c"] is None
     assert cj["smoke_detector"]["has_reading"] is False

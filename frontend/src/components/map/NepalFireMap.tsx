@@ -22,30 +22,70 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 function buildRasterStyle(theme: "dark" | "light", satellite: boolean): maplibregl.StyleSpecification {
-  const tileUrl = satellite
-    ? "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-    : theme === "dark"
-    ? "https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"
-    : "https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png";
+  if (satellite) {
+    return {
+      version: 8,
+      sources: {
+        basemap: {
+          type: "raster",
+          tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+          tileSize: 256,
+          attribution: "© Esri World Imagery",
+        },
+        labels: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+        },
+      },
+      layers: [
+        { id: "basemap-layer", type: "raster", source: "basemap", minzoom: 0, maxzoom: 19 },
+        { id: "labels-layer", type: "raster", source: "labels", minzoom: 0, maxzoom: 19 },
+      ],
+    };
+  }
+
+  if (theme === "dark") {
+    return {
+      version: 8,
+      sources: {
+        basemap: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+          attribution: "© Esri, OpenStreetMap contributors",
+        },
+        labels: {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+        },
+      },
+      layers: [
+        { id: "basemap-layer", type: "raster", source: "basemap", minzoom: 0, maxzoom: 16 },
+        { id: "labels-layer", type: "raster", source: "labels", minzoom: 0, maxzoom: 16 },
+      ],
+    };
+  }
 
   return {
     version: 8,
     sources: {
       basemap: {
         type: "raster",
-        tiles: [tileUrl],
+        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
         tileSize: 256,
-        attribution: satellite ? "© Esri World Imagery" : "© OpenStreetMap © CARTO",
+        attribution: "© OpenStreetMap contributors",
       },
     },
     layers: [
-      {
-        id: "basemap-layer",
-        type: "raster",
-        source: "basemap",
-        minzoom: 0,
-        maxzoom: 19,
-      },
+      { id: "basemap-layer", type: "raster", source: "basemap", minzoom: 0, maxzoom: 19 },
     ],
   };
 }

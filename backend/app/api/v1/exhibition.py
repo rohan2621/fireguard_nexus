@@ -216,6 +216,10 @@ async def get_exhibition_readings(
     )
 
     latest_tel = await repo.get_latest_telemetry(site_id, source="sensor", exclude_simulated=True)
+    if latest_tel is not None:
+        tel_ts_check = latest_tel.ts if latest_tel.ts.tzinfo else latest_tel.ts.replace(tzinfo=timezone.utc)
+        if (now - tel_ts_check) > timedelta(minutes=60):
+            latest_tel = None
     smoke_cache = await get_cache().get(f"smoke:{site_id}")
     has_smoke = bool(smoke_cache and "smoke_raw" in smoke_cache)
     smoke_raw = int(smoke_cache["smoke_raw"]) if has_smoke else None
@@ -267,6 +271,11 @@ async def get_exhibition_readings(
     ai_status = get_detector().get_status()
     serial_status = get_serial_manager().get_status()
 
+    det_boxes = list(latest_det.boxes or []) if latest_det else []
+    first_box = det_boxes[0] if det_boxes and isinstance(det_boxes[0], dict) else {}
+    frame_w = int(first_box.get("frame_w") or 480)
+    frame_h = int(first_box.get("frame_h") or 360)
+
     return {
         "site_id": site.id,
         "site_name": site.name,
@@ -277,7 +286,10 @@ async def get_exhibition_readings(
             "confirmed": cam_confirmed,
             "prediction": cam_pred,
             "mock": bool(latest_det.mock) if latest_det else False,
-            "boxes_count": len(latest_det.boxes or []) if latest_det else 0,
+            "boxes_count": len(det_boxes),
+            "boxes": det_boxes,
+            "frame_width": frame_w,
+            "frame_height": frame_h,
             "has_frame": has_frame,
             "frame_url": f"/api/v1/exhibition/latest-frame/{site.id}" if has_frame else None,
             "camera_fresh": camera_fresh,
@@ -810,6 +822,10 @@ async def evaluate_two_stage_fusion(
     vision_positive = latest_det is not None and (latest_det.confidence >= 0.6 or bool(latest_det.confirmed))
 
     latest_tel = await repo.get_latest_telemetry(site_id, source="sensor", exclude_simulated=True)
+    if latest_tel is not None:
+        tel_ts_check = latest_tel.ts if latest_tel.ts.tzinfo else latest_tel.ts.replace(tzinfo=timezone.utc)
+        if (datetime.now(timezone.utc) - tel_ts_check) > timedelta(minutes=60):
+            latest_tel = None
     smoke_cache = await get_cache().get(f"smoke:{site_id}")
     smoke_raw = int(smoke_cache["smoke_raw"]) if smoke_cache and "smoke_raw" in smoke_cache else 0
 
@@ -1030,7 +1046,10 @@ SATELLITE_CAM_HTML = """<!doctype html>
 <title>FireGuard USB Mobile Satellite Camera</title>
 <style>
   body { font-family: system-ui, sans-serif; background:#020617; color:#f8fafc; margin:0; padding:16px; text-align:center; }
-  video { width:100%; max-width:440px; border-radius:12px; border:2px solid #334155; background:#000; }
+  .cam-wrap { position:relative; width:100%; max-width:440px; margin:0 auto; border-radius:12px; overflow:hidden; border:2px solid #334155; background:#000; }
+  .cam-wrap.fire-border { border-color:#ef4444; box-shadow:0 0 24px rgba(239,68,68,0.45); }
+  video { display:block; width:100%; height:auto; background:#000; }
+  #overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
   button { background:#ea580c; color:#fff; border:none; border-radius:10px; padding:12px 18px; font-size:15px; font-weight:700; margin:8px 4px; cursor:pointer; }
   button.sec { background:#334155; }
   #status { margin-top:10px; font-size:14px; color:#cbd5e1; }
@@ -1039,7 +1058,10 @@ SATELLITE_CAM_HTML = """<!doctype html>
 </head>
 <body>
   <h2>FireGuard USB Phone Camera</h2>
-  <video id="vid" autoplay playsinline muted></video><br/>
+  <div id="camWrap" class="cam-wrap">
+    <video id="vid" autoplay playsinline muted></video>
+    <canvas id="overlay"></canvas>
+  </div>
   <button id="toggleBtn" onclick="toggleCam()">Start Satellite Feed</button>
   <button class="sec" onclick="flipCam()">Flip Camera</button>
   <div id="status">Tap Start to stream camera frames every 2s to Laptop YOLOv8 AI over USB.</div>
@@ -1051,9 +1073,73 @@ let facing = 'environment';
 let timer = null;
 let activeStream = null;
 
+function clearOverlay() {
+  const ov = document.getElementById('overlay');
+  const ctx = ov.getContext('2d');
+  ctx.clearRect(0, 0, ov.width, ov.height);
+  document.getElementById('camWrap').classList.remove('fire-border');
+}
+
+function drawDetections(boxes, fw, fh, confirmed, isRealFire) {
+  const v = document.getElementById('vid');
+  const ov = document.getElementById('overlay');
+  const wrap = document.getElementById('camWrap');
+  const rect = v.getBoundingClientRect();
+  ov.width = Math.max(1, Math.round(rect.width || 440));
+  ov.height = Math.max(1, Math.round(rect.height || 330));
+  const ctx = ov.getContext('2d');
+  ctx.clearRect(0, 0, ov.width, ov.height);
+
+  const srcW = fw || 480;
+  const srcH = fh || 360;
+  const sx = ov.width / srcW;
+  const sy = ov.height / srcH;
+
+  let anyHot = false;
+  (boxes || []).forEach((b) => {
+    const x1 = b.x1 * sx;
+    const y1 = b.y1 * sy;
+    const bw = Math.max(8, (b.x2 - b.x1) * sx);
+    const bh = Math.max(8, (b.y2 - b.y1) * sy);
+    const conf = Number(b.confidence || 0);
+    const hot = confirmed || isRealFire || conf >= 0.45;
+    if (hot) anyHot = true;
+    const stroke = hot ? '#ef4444' : '#f59e0b';
+
+    ctx.fillStyle = hot ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.14)';
+    ctx.fillRect(x1, y1, bw, bh);
+
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = stroke;
+    ctx.strokeRect(x1, y1, bw, bh);
+
+    // Bright corner brackets
+    const cl = Math.max(8, Math.min(20, Math.min(bw, bh) * 0.28));
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1 + cl); ctx.lineTo(x1, y1); ctx.lineTo(x1 + cl, y1);
+    ctx.moveTo(x1 + bw - cl, y1); ctx.lineTo(x1 + bw, y1); ctx.lineTo(x1 + bw, y1 + cl);
+    ctx.moveTo(x1, y1 + bh - cl); ctx.lineTo(x1, y1 + bh); ctx.lineTo(x1 + cl, y1 + bh);
+    ctx.moveTo(x1 + bw - cl, y1 + bh); ctx.lineTo(x1 + bw, y1 + bh); ctx.lineTo(x1 + bw, y1 + bh - cl);
+    ctx.stroke();
+
+    const lbl = `${String(b.label || 'FIRE').toUpperCase()} ${(conf * 100).toFixed(0)}%`;
+    ctx.font = 'bold 13px system-ui, sans-serif';
+    const tw = ctx.measureText(lbl).width + 12;
+    const ty = y1 > 24 ? y1 - 22 : y1 + 4;
+    ctx.fillStyle = stroke;
+    ctx.fillRect(x1, ty, tw, 20);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(lbl, x1 + 6, ty + 14);
+  });
+  wrap.classList.toggle('fire-border', anyHot);
+}
+
 function stopCam() {
   if (timer) { clearInterval(timer); timer = null; }
   if (activeStream) { activeStream.getTracks().forEach(t => t.stop()); activeStream = null; }
+  clearOverlay();
   document.getElementById('toggleBtn').textContent = 'Start Satellite Feed';
   document.getElementById('status').textContent = 'Camera stopped.';
   document.getElementById('status').className = '';
@@ -1096,6 +1182,7 @@ async function captureAndSend() {
     try {
       const r = await fetch('/api/v1/detect', {method:'POST', body: fd});
       const j = await r.json();
+      drawDetections(j.boxes || [], j.frame_width || c.width, j.frame_height || c.height, j.confirmed, j.is_real_fire);
       const el = document.getElementById('status');
       const pct = ((j.confidence || 0) * 100).toFixed(1);
       el.textContent = `${j.prediction || 'SCANNED'} | ${pct}% | confirmed=${j.confirmed} | ${j.provider || 'ai'}`;
