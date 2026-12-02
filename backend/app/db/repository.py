@@ -4,7 +4,7 @@ import math
 from abc import ABC, abstractmethod
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple
-from sqlalchemy import desc, select
+from sqlalchemy import delete, desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -91,6 +91,9 @@ class Repository(ABC):
 
     @abstractmethod
     async def get_recent_detections(self, site_id: str, minutes: int = 15) -> List[Detection]: ...
+
+    @abstractmethod
+    async def clear_site_detections(self, site_id: str) -> int: ...
 
     @abstractmethod
     async def get_user_by_username(self, username: str) -> Optional[User]: ...
@@ -248,6 +251,11 @@ class SQLAlchemyRepository(Repository):
         )
         res = await self.session.execute(stmt)
         return list(res.scalars().all())
+
+    async def clear_site_detections(self, site_id: str) -> int:
+        res = await self.session.execute(delete(Detection).where(Detection.site_id == site_id))
+        await self.session.commit()
+        return int(res.rowcount or 0)
 
     async def get_user_by_username(self, username: str) -> Optional[User]:
         res = await self.session.execute(select(User).where(User.username == username))

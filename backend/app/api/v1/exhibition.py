@@ -16,7 +16,7 @@ from app.db.models import Alert
 from app.db.repository import Repository
 from app.services.alerts import AlertService
 from app.services.cache import get_cache
-from app.services.risk import score_to_level
+from app.services.risk import RiskInput, get_risk_model, score_to_level
 from app.services.serial_bridge import get_serial_manager
 from app.services.usb_phone import (
     clean_phone_number,
@@ -408,6 +408,59 @@ async def get_ai_detector_status() -> dict:
 async def toggle_ai_processing(body: AiToggleIn) -> dict:
     """Start or pause AI camera frame inference."""
     return get_detector().set_processing_enabled(body.enabled)
+
+
+@api_router_exhibition.post("/camera/reset")
+async def reset_exhibition_camera(
+    site_id: str = Query(default="site-chitwan-kasara"),
+    repo: Repository = Depends(get_repo),
+) -> dict:
+    """Clear stored camera detections & reset detector streak/risk after closing camera."""
+    site = await repo.get_site(site_id)
+    if not site:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Site not found")
+
+    cleared = await repo.clear_site_detections(site_id)
+    detector = get_detector()
+    for cam_id in ("smartphone-satellite", "usb-mobile-camera", "phone-pwa", "cam-default", "cctv-video-player"):
+        detector.reset_streak(site_id, cam_id)
+
+    latest = await repo.get_latest_telemetry(site.id)
+    pred = get_risk_model().predict(
+        RiskInput(
+            temperature_c=latest.temperature_c if latest else 24.0,
+            humidity_pct=latest.humidity_pct if latest else 55.0,
+            wind_speed_ms=latest.wind_speed_ms if latest else 3.0,
+            days_since_rain=float(latest.precip_7d_mm == 0.0) * 5.0 if latest and latest.precip_7d_mm is not None else 3.0,
+            soil_moisture=latest.soil_moisture if latest and latest.soil_moisture is not None else 0.25,
+            slope_deg=site.slope_deg,
+            confirmed_detection_15m=False,
+            is_real_fire=False,
+        )
+    )
+    site.current_risk_score = pred.score
+    site.current_risk_level = pred.level
+    site.last_alert_level = None
+    site.last_alert_at = None
+    await repo.update_site(site)
+
+    await ws_manager.broadcast(
+        "detection",
+        site.id,
+        {"reset": True, "confidence": 0.0, "confirmed": False},
+    )
+    await ws_manager.broadcast(
+        "risk_update",
+        site.id,
+        {"score": pred.score, "level": pred.level, "source": site.current_source, "model": pred.model},
+    )
+    return {
+        "ok": True,
+        "site_id": site_id,
+        "cleared_detections": cleared,
+        "risk_score": pred.score,
+        "risk_level": pred.level,
+    }
 
 
 @api_router_exhibition.get("/config")
@@ -1074,6 +1127,7 @@ let timer = null;
 let activeStream = null;
 let inFlight = false;
 let framesSent = 0;
+let wasStreaming = false;
 
 function clearOverlay() {
   const ov = document.getElementById('overlay');
@@ -1138,7 +1192,16 @@ function drawDetections(boxes, fw, fh, confirmed, isRealFire) {
   wrap.classList.toggle('fire-border', anyHot);
 }
 
-function stopCam() {
+async function resetServerCamera() {
+  try {
+    await fetch(`/api/v1/exhibition/camera/reset?site_id=${encodeURIComponent(siteId)}`, {
+      method: 'POST',
+      keepalive: true,
+    });
+  } catch (_) {}
+}
+
+function stopCam(resetServer = false) {
   if (timer) { clearInterval(timer); timer = null; }
   inFlight = false;
   if (activeStream) { activeStream.getTracks().forEach(t => t.stop()); activeStream = null; }
@@ -1146,7 +1209,13 @@ function stopCam() {
   if (vid) vid.srcObject = null;
   clearOverlay();
   document.getElementById('toggleBtn').textContent = 'Start Satellite Feed';
-  document.getElementById('status').textContent = 'Camera stopped.';
+  if (resetServer && wasStreaming) {
+    wasStreaming = false;
+    resetServerCamera();
+    document.getElementById('status').textContent = 'Camera stopped & detection reset.';
+  } else {
+    document.getElementById('status').textContent = 'Camera stopped.';
+  }
   document.getElementById('status').className = '';
 }
 
@@ -1181,6 +1250,7 @@ async function startCam() {
     };
     await vid.play().catch(() => {});
     framesSent = 0;
+    wasStreaming = true;
     document.getElementById('toggleBtn').textContent = 'Stop Feed';
     document.getElementById('status').textContent = `Streaming (${facing}) to ${siteId}...`;
     timer = setInterval(captureAndSend, 2000);
@@ -1191,9 +1261,20 @@ async function startCam() {
 }
 
 function toggleCam() {
-  if (timer) stopCam();
+  if (timer) stopCam(true);
   else startCam();
 }
+
+window.addEventListener('pagehide', () => {
+  if (timer || wasStreaming) {
+    wasStreaming = false;
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon(`/api/v1/exhibition/camera/reset?site_id=${encodeURIComponent(siteId)}`);
+    } else {
+      resetServerCamera();
+    }
+  }
+});
 
 function flipCam() {
   facing = facing === 'environment' ? 'user' : 'environment';

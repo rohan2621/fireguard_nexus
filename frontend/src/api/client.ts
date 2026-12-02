@@ -724,6 +724,18 @@ class ApiClient {
   ): Promise<{ site_id: string; events: import("./types").ExhibitionEventItem[] }> {
     return this.request(`/exhibition/events?site_id=${encodeURIComponent(siteId)}&limit=${limit}`);
   }
+
+  async resetExhibitionCamera(siteId = "site-chitwan-kasara"): Promise<{
+    ok: boolean;
+    site_id: string;
+    cleared_detections: number;
+    risk_score: number;
+    risk_level: string;
+  }> {
+    return this.request(`/exhibition/camera/reset?site_id=${encodeURIComponent(siteId)}`, {
+      method: "POST",
+    });
+  }
 }
 
 export const apiClient = new ApiClient();

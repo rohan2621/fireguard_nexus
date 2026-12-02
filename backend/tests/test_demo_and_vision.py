@@ -493,3 +493,28 @@ def test_serial_parsing_ai_toggle_thresholds_and_events(client):
     ev_r = client.get("/api/v1/exhibition/events?site_id=site-chitwan-kasara")
     assert ev_r.status_code == 200
     assert "events" in ev_r.json()
+
+
+def test_exhibition_camera_reset(client):
+    d = client.post(
+        "/api/v1/detect",
+        data={"site_id": "site-chitwan-sauraha", "camera_id": "usb-mobile-camera"},
+        files={"file": ("frame.jpg", _make_orange_fire_image(), "image/jpeg")},
+    )
+    assert d.status_code == 200
+
+    before = client.get("/api/v1/exhibition/readings?site_id=site-chitwan-sauraha")
+    assert before.status_code == 200
+    assert before.json()["camera"]["has_reading"] is True
+
+    rst = client.post("/api/v1/exhibition/camera/reset?site_id=site-chitwan-sauraha")
+    assert rst.status_code == 200
+    assert rst.json()["ok"] is True
+    assert rst.json()["cleared_detections"] >= 1
+
+    after = client.get("/api/v1/exhibition/readings?site_id=site-chitwan-sauraha")
+    assert after.status_code == 200
+    cam = after.json()["camera"]
+    assert cam["has_reading"] is False
+    assert cam["has_frame"] is False
+    assert cam["prediction"] == "NO_DATA"

@@ -5,6 +5,7 @@ import {
   ExternalLink,
   Play,
   RefreshCw,
+  RotateCcw,
   Smartphone,
   Square,
   Upload,
@@ -207,6 +208,36 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
   const ai = readings?.system_overview?.ai;
   const aiEnabled = ai?.processing_enabled ?? true;
   const [busyAiToggle, setBusyAiToggle] = useState(false);
+  const [busyReset, setBusyReset] = useState(false);
+
+  const handleResetCamera = async (opts?: { silentToast?: boolean }) => {
+    setBusyReset(true);
+    setCamStreaming(false);
+    setLiveDetections(null);
+    setDisplayFrameUrl(null);
+    try {
+      await apiClient.resetExhibitionCamera(siteId);
+      setCamNote("Camera reset — ready for next scan");
+      setFrameTick((t) => t + 1);
+      onRefreshAll();
+      if (!opts?.silentToast) {
+        addToast({ title: "Camera detection reset", level: "INFO" });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to reset camera state";
+      addToast({ title: "Camera Reset Error", description: msg, level: "HIGH" });
+    } finally {
+      setBusyReset(false);
+    }
+  };
+
+  const handleToggleWebcam = () => {
+    if (camStreaming) {
+      void handleResetCamera({ silentToast: true });
+    } else {
+      setCamStreaming(true);
+    }
+  };
 
   const toggleAi = async () => {
     setBusyAiToggle(true);
@@ -421,7 +452,7 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
         <div className="flex flex-wrap gap-2 pt-2 border-t border-fgborder">
           <button
             type="button"
-            onClick={() => setCamStreaming((v) => !v)}
+            onClick={handleToggleWebcam}
             className={`inline-flex items-center gap-1.5 rounded-[3px] px-3 py-2 text-xs font-semibold text-white ${
               camStreaming ? "bg-red-600 hover:bg-red-700" : "bg-accent hover:bg-accent-hover"
             }`}
@@ -449,6 +480,17 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
             <ExternalLink className="h-3.5 w-3.5" />
             Open /satellite-cam
           </a>
+
+          <button
+            type="button"
+            disabled={busyReset}
+            onClick={() => void handleResetCamera()}
+            title="Clear last detection, bounding boxes, and camera frame"
+            className="inline-flex items-center gap-1.5 rounded-[3px] border border-fgborder bg-elevated px-3 py-2 text-xs font-medium text-fgtext hover:border-red-500/50 hover:text-red-400 disabled:opacity-50"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            {busyReset ? "Resetting..." : "Reset Camera"}
+          </button>
 
           <button
             type="button"
