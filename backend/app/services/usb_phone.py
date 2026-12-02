@@ -146,26 +146,27 @@ def clean_phone_number(raw: str) -> str:
 
 
 async def _get_battery_and_carrier(adb_bin: str, serial: str) -> Tuple[Optional[int], Optional[str]]:
-    battery_level: Optional[int] = None
-    carrier: Optional[str] = None
+    async def fetch_battery() -> Optional[int]:
+        try:
+            rc, out, _ = await _run_adb(adb_bin, ["shell", "dumpsys", "battery"], serial=serial, timeout=5.0)
+            if rc == 0:
+                m = re.search(r"^\s*level:\s*(\d+)", out, re.MULTILINE)
+                if m:
+                    return int(m.group(1))
+        except Exception:
+            pass
+        return None
 
-    try:
-        rc, out, _ = await _run_adb(adb_bin, ["shell", "dumpsys", "battery"], serial=serial, timeout=5.0)
-        if rc == 0:
-            m = re.search(r"^\s*level:\s*(\d+)", out, re.MULTILINE)
-            if m:
-                battery_level = int(m.group(1))
-    except Exception:
-        pass
+    async def fetch_carrier() -> Optional[str]:
+        try:
+            rc, out, _ = await _run_adb(adb_bin, ["shell", "getprop", "gsm.operator.alpha"], serial=serial, timeout=4.0)
+            if rc == 0 and out.strip():
+                return out.strip().strip(",") or None
+        except Exception:
+            pass
+        return None
 
-    try:
-        rc, out, _ = await _run_adb(adb_bin, ["shell", "getprop", "gsm.operator.alpha"], serial=serial, timeout=4.0)
-        if rc == 0 and out.strip():
-            carrier = out.strip().strip(",")
-    except Exception:
-        pass
-
-    return battery_level, carrier or None
+    return await asyncio.gather(fetch_battery(), fetch_carrier())
 
 
 async def _get_reverse_ports(adb_bin: str, serial: str) -> List[str]:
@@ -286,8 +287,10 @@ async def get_usb_phone_status() -> Dict[str, Any]:
     active = next((d for d in devices if d["state"] == "device"), None)
     if active:
         serial = active["serial"]
-        battery_level, carrier = await _get_battery_and_carrier(adb_bin, serial)
-        reverse_ports = await _get_reverse_ports(adb_bin, serial)
+        (battery_level, carrier), reverse_ports = await asyncio.gather(
+            _get_battery_and_carrier(adb_bin, serial),
+            _get_reverse_ports(adb_bin, serial),
+        )
         bridge_ready = "tcp:8000" in reverse_ports
         return {
             "adb_installed": True,

@@ -38,7 +38,7 @@ export function DemoPage({ authorities = [], sites = [] }: DemoPageProps) {
   } = useQuery({
     queryKey: ["exhibition-readings", siteId],
     queryFn: () => apiClient.getExhibitionReadings(siteId),
-    refetchInterval: 2000,
+    refetchInterval: 3000,
     retry: 1,
   });
 
@@ -49,21 +49,21 @@ export function DemoPage({ authorities = [], sites = [] }: DemoPageProps) {
   } = useQuery({
     queryKey: ["usb-phone-status"],
     queryFn: () => apiClient.getUsbPhoneStatus(),
-    refetchInterval: 3000,
+    refetchInterval: 8000,
     retry: 0,
   });
 
   const { data: serialStatus, refetch: refetchSerial } = useQuery({
     queryKey: ["serial-status"],
     queryFn: () => apiClient.getSerialStatus(),
-    refetchInterval: 3000,
+    refetchInterval: 8000,
     retry: 0,
   });
 
   const { data: eventsData, refetch: refetchEvents } = useQuery({
     queryKey: ["exhibition-events", siteId],
     queryFn: () => apiClient.getExhibitionEvents(siteId, 25),
-    refetchInterval: 4000,
+    refetchInterval: 6000,
     retry: 0,
   });
 

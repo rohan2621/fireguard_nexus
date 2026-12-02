@@ -60,44 +60,96 @@ export function PhonePage() {
   // Capture camera frame to /detect every 2 seconds
   useEffect(() => {
     if (!cameraActive) return;
+    let cancelled = false;
     let stream: MediaStream | null = null;
     let timer: number | null = null;
+    let inFlight = false;
 
-    navigator.mediaDevices
-      ?.getUserMedia({ video: { facingMode: "environment" }, audio: false })
-      .then((s) => {
+    const openCamera = async (): Promise<MediaStream> => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error("Camera API requires localhost or HTTPS");
+      }
+      const attempts: MediaStreamConstraints[] = [
+        { video: { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+        { video: true, audio: false },
+      ];
+      let lastErr: unknown = null;
+      for (const constraints of attempts) {
+        try {
+          return await navigator.mediaDevices.getUserMedia(constraints);
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr;
+    };
+
+    openCamera()
+      .then(async (s) => {
+        if (cancelled) {
+          s.getTracks().forEach((t) => t.stop());
+          return;
+        }
         stream = s;
-        if (videoRef.current) videoRef.current.srcObject = s;
-        timer = window.setInterval(() => {
-          const v = videoRef.current;
+        const v = videoRef.current;
+        if (v) {
+          v.srcObject = s;
+          v.onloadedmetadata = () => {
+            v.play().catch(() => {});
+          };
+          await v.play().catch(() => {});
+        }
+        const sendFrame = () => {
+          if (cancelled || inFlight) return;
+          const vid = videoRef.current;
           const c = canvasRef.current;
-          if (!v || !c || !v.videoWidth) return;
+          if (!vid || !c || !vid.videoWidth || !vid.videoHeight) return;
+          inFlight = true;
           c.width = 480;
-          c.height = 360;
-          c.getContext("2d")?.drawImage(v, 0, 0, c.width, c.height);
+          c.height = Math.max(240, Math.round((480 * vid.videoHeight) / vid.videoWidth));
+          c.getContext("2d")?.drawImage(vid, 0, 0, c.width, c.height);
           c.toBlob(
             async (blob) => {
-              if (!blob) return;
-              const res = await apiClient.detectFire(blob, "site-chitwan-kasara", "phone-pwa");
-              setCamStatus(
-                `Conf ${(res.confidence * 100).toFixed(0)}% • Confirmed: ${res.confirmed} ${
-                  res.mock ? "[MOCK]" : ""
-                }`
-              );
+              if (!blob || cancelled) {
+                inFlight = false;
+                return;
+              }
+              try {
+                const res = await apiClient.detectFire(blob, "site-chitwan-kasara", "phone-pwa");
+                if (!cancelled) {
+                  setCamStatus(
+                    `Conf ${(res.confidence * 100).toFixed(0)}% • Confirmed: ${res.confirmed} ${
+                      res.mock ? "[MOCK]" : ""
+                    }`
+                  );
+                }
+              } catch (err) {
+                if (!cancelled) {
+                  setCamStatus(err instanceof Error ? `Error: ${err.message}` : "Frame upload error");
+                }
+              } finally {
+                inFlight = false;
+              }
             },
             "image/jpeg",
             0.75
           );
-        }, 2000);
+        };
+        timer = window.setInterval(sendFrame, 2000);
+        window.setTimeout(sendFrame, 350);
       })
       .catch(() => {
-        setCamStatus("Camera permission denied or unavailable");
-        setCameraActive(false);
+        if (!cancelled) {
+          setCamStatus("Camera permission denied or unavailable");
+          setCameraActive(false);
+        }
       });
 
     return () => {
+      cancelled = true;
       if (timer !== null) window.clearInterval(timer);
       stream?.getTracks().forEach((t) => t.stop());
+      if (videoRef.current) videoRef.current.srcObject = null;
     };
   }, [cameraActive]);
 

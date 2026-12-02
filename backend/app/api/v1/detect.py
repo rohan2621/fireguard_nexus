@@ -1,5 +1,6 @@
 """Vision detection endpoint (POST /detect)."""
 
+import asyncio
 from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
@@ -52,7 +53,7 @@ async def detect_fire(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Site not found")
 
     try:
-        res = detector.detect(image_bytes, site_id=site_id, camera_id=camera_id)
+        res = await asyncio.to_thread(detector.detect, image_bytes, site_id=site_id, camera_id=camera_id)
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid image: {exc}")
 

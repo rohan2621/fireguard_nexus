@@ -10,6 +10,7 @@ __pycache__/
 backend/.env
 frontend/.env
 backend/data/
+backend/models/
 backend/weights/
 .pytest_cache/
 backend/.pytest_cache/

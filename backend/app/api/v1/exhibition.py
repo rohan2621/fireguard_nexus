@@ -1046,9 +1046,9 @@ SATELLITE_CAM_HTML = """<!doctype html>
 <title>FireGuard USB Mobile Satellite Camera</title>
 <style>
   body { font-family: system-ui, sans-serif; background:#020617; color:#f8fafc; margin:0; padding:16px; text-align:center; }
-  .cam-wrap { position:relative; width:100%; max-width:440px; margin:0 auto; border-radius:12px; overflow:hidden; border:2px solid #334155; background:#000; }
+  .cam-wrap { position:relative; width:100%; max-width:440px; min-height:240px; margin:0 auto; border-radius:12px; overflow:hidden; border:2px solid #334155; background:#000; }
   .cam-wrap.fire-border { border-color:#ef4444; box-shadow:0 0 24px rgba(239,68,68,0.45); }
-  video { display:block; width:100%; height:auto; background:#000; }
+  video { display:block; width:100%; min-height:240px; height:auto; object-fit:cover; background:#000; }
   #overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
   button { background:#ea580c; color:#fff; border:none; border-radius:10px; padding:12px 18px; font-size:15px; font-weight:700; margin:8px 4px; cursor:pointer; }
   button.sec { background:#334155; }
@@ -1072,6 +1072,8 @@ const siteId = params.get('site_id') || 'site-chitwan-kasara';
 let facing = 'environment';
 let timer = null;
 let activeStream = null;
+let inFlight = false;
+let framesSent = 0;
 
 function clearOverlay() {
   const ov = document.getElementById('overlay');
@@ -1138,21 +1140,51 @@ function drawDetections(boxes, fw, fh, confirmed, isRealFire) {
 
 function stopCam() {
   if (timer) { clearInterval(timer); timer = null; }
+  inFlight = false;
   if (activeStream) { activeStream.getTracks().forEach(t => t.stop()); activeStream = null; }
+  const vid = document.getElementById('vid');
+  if (vid) vid.srcObject = null;
   clearOverlay();
   document.getElementById('toggleBtn').textContent = 'Start Satellite Feed';
   document.getElementById('status').textContent = 'Camera stopped.';
   document.getElementById('status').className = '';
 }
 
+async function openCameraStream(mode) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    throw new Error('Camera API requires localhost or HTTPS in mobile browser.');
+  }
+  const constraintsList = [
+    { video: { facingMode: { ideal: mode }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+    { video: { facingMode: mode }, audio: false },
+    { video: true, audio: false },
+  ];
+  let lastErr = null;
+  for (const c of constraintsList) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(c);
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr || new Error('Unable to access camera');
+}
+
 async function startCam() {
   stopCam();
   try {
-    activeStream = await navigator.mediaDevices.getUserMedia({video: {facingMode: facing}, audio: false});
-    document.getElementById('vid').srcObject = activeStream;
+    activeStream = await openCameraStream(facing);
+    const vid = document.getElementById('vid');
+    vid.srcObject = activeStream;
+    vid.onloadedmetadata = () => {
+      vid.play().catch(() => {});
+    };
+    await vid.play().catch(() => {});
+    framesSent = 0;
     document.getElementById('toggleBtn').textContent = 'Stop Feed';
     document.getElementById('status').textContent = `Streaming (${facing}) to ${siteId}...`;
     timer = setInterval(captureAndSend, 2000);
+    setTimeout(captureAndSend, 350);
   } catch (err) {
     document.getElementById('status').textContent = 'Camera error: ' + (err.message || err);
   }
@@ -1169,26 +1201,38 @@ function flipCam() {
 }
 
 async function captureAndSend() {
+  if (inFlight) return;
   const v = document.getElementById('vid');
-  if (!v.videoWidth) return;
+  if (!v || !v.videoWidth || !v.videoHeight) return;
+  inFlight = true;
   const c = document.getElementById('cvs');
+  c.width = 480;
+  c.height = Math.max(240, Math.round((480 * v.videoHeight) / v.videoWidth));
   c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
   c.toBlob(async (blob) => {
-    if (!blob) return;
+    if (!blob) { inFlight = false; return; }
     const fd = new FormData();
     fd.append('site_id', siteId);
     fd.append('camera_id', 'usb-mobile-camera');
     fd.append('file', blob, 'usb-cam.jpg');
     try {
       const r = await fetch('/api/v1/detect', {method:'POST', body: fd});
+      if (!r.ok) {
+        const msg = await r.text();
+        document.getElementById('status').textContent = `Server ${r.status}: ${msg.slice(0, 80)}`;
+        return;
+      }
       const j = await r.json();
+      framesSent += 1;
       drawDetections(j.boxes || [], j.frame_width || c.width, j.frame_height || c.height, j.confirmed, j.is_real_fire);
       const el = document.getElementById('status');
       const pct = ((j.confidence || 0) * 100).toFixed(1);
-      el.textContent = `${j.prediction || 'SCANNED'} | ${pct}% | confirmed=${j.confirmed} | ${j.provider || 'ai'}`;
+      el.textContent = `#${framesSent} ${j.prediction || 'SCANNED'} | ${pct}% | confirmed=${j.confirmed} | ${j.provider || 'ai'}`;
       el.className = j.confirmed || j.is_real_fire ? 'fire' : '';
     } catch (e) {
       document.getElementById('status').textContent = 'Upload failed: ' + (e.message || e);
+    } finally {
+      inFlight = false;
     }
   }, 'image/jpeg', 0.8);
 }

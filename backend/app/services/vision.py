@@ -241,7 +241,7 @@ class YoloDetector(Detector):
                 used_provider = "gemini"
         elif not self._mock_mode and self._model is not None:
             try:
-                results = self._model.predict(img, conf=0.25, verbose=False)
+                results = self._model.predict(img, conf=0.25, imgsz=480, verbose=False)
                 for r in results:
                     for b in r.boxes:
                         conf = float(b.conf[0])

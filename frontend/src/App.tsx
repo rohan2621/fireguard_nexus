@@ -21,6 +21,8 @@ import { LoginPage } from "@/pages/LoginPage";
 export default function App() {
   const qc = useQueryClient();
   const [modeEpoch, setModeEpoch] = React.useState(0);
+  const lastRiskSyncRef = React.useRef(0);
+  const lastDetectSyncRef = React.useRef(0);
 
   const setWsState = useAppStore((s) => s.setWsState);
   const setBackendUnreachable = useAppStore((s) => s.setBackendUnreachable);
@@ -65,7 +67,13 @@ export default function App() {
       API_BASE_URL,
       (ev) => {
         pushTickerEvent(ev);
-        if (ev.type === "risk_update" || ev.type === "alert") {
+        const now = Date.now();
+        if (ev.type === "detection" && now - lastDetectSyncRef.current >= 1200) {
+          lastDetectSyncRef.current = now;
+          qc.invalidateQueries({ queryKey: ["exhibition-readings", ev.site_id] });
+        }
+        if (ev.type === "alert" || (ev.type === "risk_update" && now - lastRiskSyncRef.current >= 5000)) {
+          lastRiskSyncRef.current = now;
           qc.invalidateQueries({ queryKey: ["sites"] });
           qc.invalidateQueries({ queryKey: ["stats"] });
         }

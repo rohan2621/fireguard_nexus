@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Camera,
   ExternalLink,
@@ -22,10 +23,12 @@ interface Props {
 }
 
 export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefreshAll }: Props) {
+  const qc = useQueryClient();
   const addToast = useAppStore((s) => s.addToast);
   const [camStreaming, setCamStreaming] = useState(false);
   const [camNote, setCamNote] = useState("Ready — connect phone over USB or start laptop webcam");
   const [frameTick, setFrameTick] = useState(0);
+  const [displayFrameUrl, setDisplayFrameUrl] = useState<string | null>(null);
   const [busyBridge, setBusyBridge] = useState(false);
   const [bridgeNote, setBridgeNote] = useState<string | null>(null);
   const [liveDetections, setLiveDetections] = useState<{
@@ -38,34 +41,78 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const siteIdRef = useRef(siteId);
+  siteIdRef.current = siteId;
+  const addToastRef = useRef(addToast);
+  addToastRef.current = addToast;
 
   useEffect(() => {
     setLiveDetections(null);
+    setDisplayFrameUrl(null);
   }, [siteId]);
 
   useEffect(() => {
     if (!camStreaming) return;
+    let cancelled = false;
     let stream: MediaStream | null = null;
     let timer: number | null = null;
+    let inFlight = false;
 
-    navigator.mediaDevices
-      ?.getUserMedia({ video: { facingMode: "environment" }, audio: false })
-      .then((s) => {
+    const openWebcam = async (): Promise<MediaStream> => {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error("Camera API unavailable in this browser context");
+      }
+      const attempts: MediaStreamConstraints[] = [
+        { video: { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+        { video: true, audio: false },
+      ];
+      let lastErr: unknown = null;
+      for (const constraints of attempts) {
+        try {
+          return await navigator.mediaDevices.getUserMedia(constraints);
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr;
+    };
+
+    openWebcam()
+      .then(async (s) => {
+        if (cancelled) {
+          s.getTracks().forEach((tr) => tr.stop());
+          return;
+        }
         stream = s;
-        if (videoRef.current) videoRef.current.srcObject = s;
+        const v = videoRef.current;
+        if (v) {
+          v.srcObject = s;
+          v.onloadedmetadata = () => {
+            v.play().catch(() => {});
+          };
+          await v.play().catch(() => {});
+        }
         setCamNote("Streaming frames to YOLOv8 AI every 2s...");
-        timer = window.setInterval(() => {
-          const v = videoRef.current;
+
+        const sendFrame = () => {
+          if (cancelled || inFlight) return;
+          const vid = videoRef.current;
           const c = canvasRef.current;
-          if (!v || !c || !v.videoWidth) return;
+          if (!vid || !c || !vid.videoWidth || !vid.videoHeight) return;
+          inFlight = true;
           c.width = 480;
-          c.height = 360;
-          c.getContext("2d")?.drawImage(v, 0, 0, c.width, c.height);
+          c.height = Math.max(240, Math.round((480 * vid.videoHeight) / vid.videoWidth));
+          c.getContext("2d")?.drawImage(vid, 0, 0, c.width, c.height);
           c.toBlob(
             async (blob) => {
-              if (!blob) return;
+              if (!blob || cancelled) {
+                inFlight = false;
+                return;
+              }
               try {
-                const res = await apiClient.detectFire(blob, siteId, "smartphone-satellite");
+                const activeSite = siteIdRef.current;
+                const res = await apiClient.detectFire(blob, activeSite, "smartphone-satellite");
+                if (cancelled) return;
                 setLiveDetections({
                   boxes: res.boxes ?? [],
                   frameWidth: res.frame_width ?? c.width,
@@ -76,27 +123,38 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
                   `${res.prediction ?? "SCANNED"} • ${(res.confidence * 100).toFixed(1)}% (${res.provider ?? "ai"})`
                 );
                 setFrameTick((t) => t + 1);
-                onRefreshAll();
-              } catch {
-                // ignore transient frame error
+                qc.invalidateQueries({ queryKey: ["exhibition-readings", activeSite] });
+              } catch (err) {
+                if (!cancelled) {
+                  setCamNote(err instanceof Error ? `Frame error: ${err.message}` : "Transient frame error");
+                }
+              } finally {
+                inFlight = false;
               }
             },
             "image/jpeg",
             0.8
           );
-        }, 2000);
+        };
+
+        timer = window.setInterval(sendFrame, 2000);
+        window.setTimeout(sendFrame, 350);
       })
       .catch(() => {
-        setCamStreaming(false);
-        addToast({ title: "Camera access denied or unavailable", level: "HIGH" });
+        if (!cancelled) {
+          setCamStreaming(false);
+          addToastRef.current({ title: "Camera access denied or unavailable", level: "HIGH" });
+        }
       });
 
     return () => {
+      cancelled = true;
       if (timer) window.clearInterval(timer);
       stream?.getTracks().forEach((tr) => tr.stop());
+      if (videoRef.current) videoRef.current.srcObject = null;
       setLiveDetections(null);
     };
-  }, [camStreaming, siteId, addToast, onRefreshAll]);
+  }, [camStreaming, qc]);
 
   const handleUploadImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -169,6 +227,22 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
     cam?.has_frame && cam.frame_url
       ? `${API_BASE_URL}${cam.frame_url}?t=${frameTick}&ts=${cam.ts ?? ""}`
       : null;
+
+  useEffect(() => {
+    if (!frameImgUrl) {
+      setDisplayFrameUrl(null);
+      return;
+    }
+    let cancelled = false;
+    const loader = new Image();
+    loader.onload = () => {
+      if (!cancelled) setDisplayFrameUrl(frameImgUrl);
+    };
+    loader.src = frameImgUrl;
+    return () => {
+      cancelled = true;
+    };
+  }, [frameImgUrl]);
   const overlayBoxes = camStreaming
     ? (liveDetections?.boxes ?? [])
     : (cam?.boxes ?? liveDetections?.boxes ?? []);
@@ -252,7 +326,7 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
 
         <div
           style={{ aspectRatio: `${overlayWidth} / ${overlayHeight}` }}
-          className={`relative max-h-[420px] w-full mx-auto overflow-hidden rounded-[4px] border bg-elevated flex items-center justify-center transition-all ${
+          className={`relative min-h-[260px] max-h-[420px] w-full mx-auto overflow-hidden rounded-[4px] border bg-black flex items-center justify-center transition-all ${
             hasHotBox
               ? "border-red-500 shadow-[0_0_24px_rgba(239,68,68,0.35)]"
               : "border-fgborder"
@@ -263,12 +337,12 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
             autoPlay
             playsInline
             muted
-            className={`h-full w-full object-fill ${camStreaming ? "block" : "hidden"}`}
+            className={`h-full w-full object-cover ${camStreaming ? "block" : "hidden"}`}
           />
-          {!camStreaming && frameImgUrl ? (
-            <img src={frameImgUrl} alt="Latest YOLOv8 camera detection" className="h-full w-full object-fill" />
+          {!camStreaming && displayFrameUrl ? (
+            <img src={displayFrameUrl} alt="Latest YOLOv8 camera detection" className="h-full w-full object-contain" />
           ) : null}
-          {(camStreaming || frameImgUrl) && overlayBoxes.length > 0 ? (
+          {(camStreaming || displayFrameUrl) && overlayBoxes.length > 0 ? (
             <svg
               viewBox={`0 0 ${overlayWidth} ${overlayHeight}`}
               preserveAspectRatio="none"
@@ -329,7 +403,7 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
               })}
             </svg>
           ) : null}
-          {!camStreaming && !frameImgUrl ? (
+          {!camStreaming && !displayFrameUrl ? (
             <div className="p-6 text-center text-xs text-fgmuted space-y-1.5">
               <Smartphone className="h-7 w-7 mx-auto text-fgmuted/60" />
               <div className="font-semibold text-fgtext">No real camera frame captured yet</div>

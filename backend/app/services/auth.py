@@ -39,6 +39,8 @@ class RateLimiter:
 
     def check(self, request: Request) -> None:
         client_ip = request.client.host if request.client else "unknown"
+        if get_settings().DEMO_MODE and client_ip in ("127.0.0.1", "::1", "localhost"):
+            return
         now = time.time()
         q = self._hits[client_ip]
         while q and now - q[0] > 60.0:
