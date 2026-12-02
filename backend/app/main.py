@@ -21,6 +21,7 @@ logger = get_logger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Initialize infrastructure once, then seed demo data and warm optional models.
     logger.info("Starting FireGuard Nexus", extra={"extra_data": {"env": settings.APP_ENV}})
     await init_db()
     async with AsyncSessionLocal() as session:

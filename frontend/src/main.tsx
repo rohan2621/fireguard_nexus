@@ -6,6 +6,7 @@ import App from "./App";
 import "./i18n";
 import "./index.css";
 
+// A shared QueryClient provides retry, cache, and background-refetch defaults.
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {

@@ -67,8 +67,9 @@ class Settings(BaseSettings):
     SPARROW_SMS_FROM: str = ""
 
     # Demo Voice Agent (Kokoro-82M ONNX)
-    KOKORO_MODEL_PATH: str = "C:/Users/unoth/manhwa/models/kokoro-v0_19.onnx"
-    KOKORO_VOICES_PATH: str = "C:/Users/unoth/manhwa/models/voices.bin"
+    # Repository-relative model paths keep the demo portable across laptops.
+    KOKORO_MODEL_PATH: str = "models/kokoro-v0_19.onnx"
+    KOKORO_VOICES_PATH: str = "models/voices.bin"
     KOKORO_VOICE_ID: str = "af_sarah"
     CALL_AUDIO_DIR: str = "data/calls"
 

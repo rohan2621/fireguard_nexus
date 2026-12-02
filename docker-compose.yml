@@ -1,4 +1,5 @@
 services:
+  # PostgreGIS stores sites, telemetry, alerts, and spatial data.
   db:
     image: postgis/postgis:16-3.4-alpine
     container_name: fireguard-db
@@ -30,8 +31,6 @@ services:
   api:
     build: ./backend
     container_name: fireguard-api
-    env_file:
-      - ./backend/.env
     environment:
       DATABASE_URL: postgresql+asyncpg://fireguard:fireguard_secret@db:5432/fireguard
       USE_POSTGIS: "true"

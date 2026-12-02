@@ -1,10 +1,12 @@
 """Tests for /demo/scenario, WebSocket live events, real YOLOv8 + mock /detect, /simulate/spread, /streams."""
 
 import io
+import shutil
 import subprocess
 import time
 from pathlib import Path
 from PIL import Image
+import pytest
 
 from app.config import get_settings
 from app.services.vision import get_detector
@@ -230,6 +232,10 @@ def test_exhibition_ui_and_two_stage_fusion(client):
 
 
 def test_stream_upload_mp4_video_monitoring(client):
+    # FFmpeg is optional; skip this integration case when the host lacks it.
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg is required to generate the MP4 test clip")
+
     wildfire = Path("data/test_images/real_wildfire.jpg")
     clip_path = Path("data/test_fire_clip.mp4")
     clip_path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from "react";
-import maplibregl from "maplibre-gl";
+import * as maplibregl from "maplibre-gl";
 import { MapboxOverlay } from "@deck.gl/mapbox";
 import { LineLayer, PolygonLayer, ScatterplotLayer } from "@deck.gl/layers";
 import type {

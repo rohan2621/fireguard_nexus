@@ -1,33 +1,56 @@
-# FireGuard Nexus — Web Command Center
+# FireGuard Nexus Frontend
 
-React 18 + TypeScript + Vite + MapLibre GL JS + deck.gl command center for Nepal forest-fire early warning.
+React 18 command center for FireGuard Nexus, built with TypeScript, Vite, TanStack Query, MapLibre, deck.gl, Tailwind CSS, and Zustand.
 
-## Quick Setup
+## Setup
 
-```bash
+```powershell
 cd frontend
 npm install
+Copy-Item .env.example .env
 npm run dev
 ```
 
-Open **http://localhost:5173** (or **http://localhost:5173/phone** on a smartphone for the mobile PWA sensor node).
+Open http://localhost:5173.
 
----
+## Demo and live modes
 
-## Environment Variables (`.env`)
+The default `.env.example` uses standalone mock data:
 
-| Variable | Default | Description |
-|---|---|---|
-| `VITE_MOCK` | `true` | `true` runs 30 simulated Nepal sites + live mock WebSocket; `false` connects to the FastAPI backend |
-| `VITE_API_URL` | `http://localhost:8000` | Base URL of the FastAPI backend (requests go to `${VITE_API_URL}/api/v1`) |
-| `VITE_DEVICE_KEY` | `fireguard-device-key-2026` | `X-Device-Key` used by `/phone` telemetry posts |
+```dotenv
+VITE_MOCK=true
+VITE_API_URL=http://localhost:8000
+VITE_DEVICE_KEY=fireguard-device-key-2026
+```
 
----
+To use the FastAPI backend:
 
-## Switching Between Mock Mode and Real Backend
+```dotenv
+VITE_MOCK=false
+VITE_API_URL=http://localhost:8000
+VITE_DEVICE_KEY=fireguard-device-key-2026
+```
 
-1. **Zero-code switch via `.env`**:
-   - Set `VITE_MOCK=false` and `VITE_API_URL=http://localhost:8000` in `frontend/.env`, then restart `npm run dev`.
-2. **In-app fallback & toggle**:
-   - Navigate to **Settings** (`Connect to Live API` / `Switch to Mock Demo`).
-   - If the backend becomes unreachable while `VITE_MOCK=false`, a top banner automatically offers **Switch to demo data**.
+Restart Vite after changing environment variables. The Settings page and the automatic fallback banner can also switch the app between demo and live API behavior.
+
+## Pages
+
+- Command center and live map
+- Sites and risk details
+- Alerts and acknowledgements
+- Devices and telemetry
+- Spread simulation
+- Streams and camera capture
+- Authorities
+- Settings
+- Mobile PWA sensor page at `/phone`
+- Guided demo at `/demo`
+
+## Commands
+
+```powershell
+npm run dev      # Start the development server
+npm run build    # Type-check and create a production build
+npm run preview  # Preview the production build
+```
+
