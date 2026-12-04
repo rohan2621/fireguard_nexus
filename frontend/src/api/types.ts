@@ -385,6 +385,7 @@ export interface ExhibitionReadings {
       decision: string;
     };
   };
+  impact_estimate?: FireImpactEstimate | null;
   thresholds?: ExhibitionConfig;
   system_overview?: {
     operational_status: string;
@@ -422,6 +423,109 @@ export interface UsbPhoneStatus {
     last_result?: string | null;
   };
   hint: string;
+}
+
+export interface EconomicHorizonEstimate {
+  hectares: number;
+  timber_loss_npr: number;
+  ecology_loss_npr: number;
+  suppression_cost_npr: number;
+  total_npr: number;
+  total_usd: number;
+  formatted_npr: string;
+}
+
+export interface FireImpactEstimate {
+  weather_inputs: {
+    humidity_pct: number;
+    humidity_source: string;
+    wind_speed_ms: number;
+    wind_dir_deg: number;
+    slope_deg: number;
+  };
+  head_ros_kmh: number;
+  spread_bearing_deg: number;
+  horizons: Record<
+    string,
+    {
+      head_km: number;
+      area_km2: number;
+      area_hectares: number;
+    }
+  >;
+  economic_impact: {
+    currency: string;
+    fx_npr_per_usd: number;
+    severity_multiplier: number;
+    horizon_60m: EconomicHorizonEstimate;
+    horizon_120m: EconomicHorizonEstimate;
+    methodology: string;
+  };
+  brigade_dispatch?: {
+    fire_brigades_needed: number;
+    firefighters_needed: number;
+    water_tankers_needed: number;
+    priority: "CRITICAL" | "HIGH" | "MODERATE";
+    basis: string;
+  };
+  sites_at_risk: Array<{ id: string; name: string; district: string; distance_km: number }>;
+  authorities_nearby: Array<{ id: number; name: string; type: string; phone: string; distance_km: number }>;
+  disclaimer: string;
+}
+
+export interface DemoTestSimResult {
+  simulated: boolean;
+  sms_sent: boolean;
+  scenario: string;
+  site: {
+    id: string;
+    name: string;
+    district: string;
+    province: string;
+    lat: number;
+    lon: number;
+    slope_deg: number;
+  };
+  inputs: {
+    site_id: string;
+    scenario: string;
+    camera_conf: number;
+    temperature_c: number;
+    humidity_pct: number;
+    wind_speed_ms: number;
+    wind_dir_deg: number;
+    smoke_raw: number;
+  };
+  risk: ExhibitionReadings["calculated_risk"];
+  impact: FireImpactEstimate;
+  nearest_authority: { id: number; name: string; type: string; phone: string; distance_km: number } | null;
+  voice_summary: string;
+}
+
+export interface NotifyNearestAuthorityResult {
+  ok: boolean;
+  site_id: string;
+  site_name: string;
+  risk_score: number;
+  risk_level: RiskLevel;
+  nearest_authority: {
+    id: number;
+    name: string;
+    phone: string;
+    distance_km: number;
+  };
+  alerts_sent: Array<{
+    alert_id: number;
+    recipient: string;
+    phone: string;
+    distance_km: number;
+    status: string;
+    provider: string;
+    detail: string;
+  }>;
+  sms_preview: string;
+  usb_sms_result?: { status: string; provider: string; detail: string } | null;
+  impact_estimate: FireImpactEstimate;
 }
 
 export interface UsbCameraBridgeResult {

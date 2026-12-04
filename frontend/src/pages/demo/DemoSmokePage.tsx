@@ -1,18 +1,37 @@
-import React, { useState } from "react";
-import { Activity, Flame } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Activity, ArrowRight, Flame } from "lucide-react";
 import { apiClient } from "@/api/client";
 import type { ExhibitionReadings } from "@/api/types";
 import { useAppStore } from "@/store/useAppStore";
 
 interface Props {
   readings?: ExhibitionReadings;
+  autoFlowEnabled?: boolean;
+  guidedActive?: boolean;
+  onAdvanceToFinalRisk?: (reason: string) => void;
   onRefreshAll: () => void;
 }
 
-export function DemoSmokePage({ readings, onRefreshAll }: Props) {
+export function DemoSmokePage({
+  readings,
+  autoFlowEnabled = false,
+  guidedActive = false,
+  onAdvanceToFinalRisk,
+  onRefreshAll,
+}: Props) {
   const addToast = useAppStore((s) => s.addToast);
   const smoke = readings?.smoke_detector;
   const hasReading = Boolean(smoke?.has_reading && smoke.smoke_raw !== null);
+
+  useEffect(() => {
+    if (!guidedActive || !autoFlowEnabled || !onAdvanceToFinalRisk) return;
+    const t = window.setTimeout(() => {
+      const label =
+        smoke?.smoke_raw != null ? `Smoke ADC=${smoke.smoke_raw}` : "Smoke sensor checked";
+      onAdvanceToFinalRisk(`${label} — calculating Final Risk, Spread Impact & Authority Alert...`);
+    }, 2000);
+    return () => window.clearTimeout(t);
+  }, [guidedActive, autoFlowEnabled, onAdvanceToFinalRisk, smoke?.smoke_raw]);
 
   const [inputSmoke, setInputSmoke] = useState("");
   const [busyPush, setBusyPush] = useState(false);
@@ -117,6 +136,22 @@ export function DemoSmokePage({ readings, onRefreshAll }: Props) {
           <span>Device: {smoke?.device_id ?? "None connected"}</span>
           <span>{smoke?.ts ? `Recorded: ${new Date(smoke.ts).toLocaleTimeString()}` : "No smoke reading posted yet"}</span>
         </div>
+
+        {onAdvanceToFinalRisk && (
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-[11px] font-mono-num text-fgmuted">
+              {guidedActive && autoFlowEnabled ? "Auto-advancing to Final Risk & Impact..." : "Step 3 of 4"}
+            </span>
+            <button
+              type="button"
+              onClick={() => onAdvanceToFinalRisk("Calculating Final Risk & Spread Impact...")}
+              className="inline-flex items-center gap-1.5 rounded-[3px] border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/20"
+            >
+              Next: Final Risk &amp; Impact
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="lg:col-span-5 rounded-[4px] border border-fgborder bg-surface p-5 space-y-4">

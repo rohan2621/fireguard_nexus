@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { Navigate, NavLink, Route, Routes, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bot,
   Camera,
   Cpu,
   Flame,
+  FlaskConical,
   ShieldAlert,
   Thermometer,
   Usb,
@@ -19,6 +20,7 @@ import { DemoThermometerPage } from "./demo/DemoThermometerPage";
 import { DemoSmokePage } from "./demo/DemoSmokePage";
 import { DemoVoiceAgentPage } from "./demo/DemoVoiceAgentPage";
 import { DemoFinalRiskPage } from "./demo/DemoFinalRiskPage";
+import { DemoTestPage } from "./demo/DemoTestPage";
 
 interface DemoPageProps {
   authorities?: Authority[];
@@ -27,8 +29,21 @@ interface DemoPageProps {
 
 export function DemoPage({ authorities = [], sites = [] }: DemoPageProps) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const addToast = useAppStore((s) => s.addToast);
   const [siteId, setSiteId] = useState("site-chitwan-kasara");
+  const [autoFlowEnabled, setAutoFlowEnabled] = useState(true);
+  const [guidedStep, setGuidedStep] = useState<"thermometer" | "smoke" | "final-risk" | null>(null);
+  const [flowNote, setFlowNote] = useState<string | null>(null);
+
+  const advanceGuidedStep = useCallback(
+    (nextStep: "thermometer" | "smoke" | "final-risk" | null, route: string, reason: string) => {
+      setGuidedStep(nextStep);
+      setFlowNote(reason);
+      navigate(route);
+    },
+    [navigate]
+  );
 
   const {
     data: readings,
@@ -76,8 +91,8 @@ export function DemoPage({ authorities = [], sites = [] }: DemoPageProps) {
 
   // Shared Auto vs Manual Calling + Concerned Authority state across all Demo sub-pages
   const [callMode, setCallMode] = useState<"auto" | "manual">("manual");
-  const [authorityName, setAuthorityName] = useState("Concerned Authority");
-  const [authorityPhone, setAuthorityPhone] = useState("");
+  const [authorityName, setAuthorityName] = useState("Joel (Main Authority)");
+  const [authorityPhone, setAuthorityPhone] = useState("+9779707189675");
   const hasSyncedUsb = useRef(false);
 
   useEffect(() => {
@@ -153,6 +168,7 @@ export function DemoPage({ authorities = [], sites = [] }: DemoPageProps) {
     { to: "/demo/smoke", label: "3. Smoke", icon: Flame },
     { to: "/demo/voice-agent", label: "4. Voice Agent", icon: Bot },
     { to: "/demo/final-risk", label: "5. Final Risk & Call", icon: ShieldAlert },
+    { to: "/demo/test", label: "6. Fire Test", icon: FlaskConical },
   ];
 
   return (
@@ -193,6 +209,23 @@ export function DemoPage({ authorities = [], sites = [] }: DemoPageProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              setAutoFlowEnabled((v) => !v);
+              setGuidedStep(null);
+              setFlowNote(null);
+            }}
+            className={`rounded-[4px] border px-2.5 py-1.5 text-[11px] font-mono-num font-bold transition-colors ${
+              autoFlowEnabled
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                : "border-fgborder bg-surface text-fgmuted"
+            }`}
+            title="Auto-walk Camera → Thermometer → Smoke → Final Risk & Nearest Authority Alert"
+          >
+            AUTO FLOW: {autoFlowEnabled ? "ON" : "MANUAL"}
+          </button>
+
           {sites.length > 0 && (
             <select
               value={siteId}
@@ -277,6 +310,23 @@ export function DemoPage({ authorities = [], sites = [] }: DemoPageProps) {
         })}
       </nav>
 
+      {/* Guided Flow Status Banner */}
+      {flowNote && (
+        <div className="flex items-center justify-between gap-3 rounded-[4px] border border-accent/40 bg-accent/10 px-3.5 py-2 text-xs text-fgtext">
+          <span className="font-mono-num">{flowNote}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setGuidedStep(null);
+              setFlowNote(null);
+            }}
+            className="text-[11px] text-fgmuted hover:text-fgtext underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Active Sub-Page */}
       <Routes>
         <Route index element={<Navigate to="camera" replace />} />
@@ -285,9 +335,15 @@ export function DemoPage({ authorities = [], sites = [] }: DemoPageProps) {
           element={
             <DemoCameraPage
               siteId={siteId}
+              sites={sites}
               readings={readings}
               usbPhone={usbPhone}
               usbError={usbError}
+              autoFlowEnabled={autoFlowEnabled}
+              onSelectSite={setSiteId}
+              onAdvanceToThermometer={(reason) =>
+                advanceGuidedStep("thermometer", "/demo/thermometer", reason)
+              }
               onRefreshAll={refreshAll}
             />
           }
@@ -298,13 +354,28 @@ export function DemoPage({ authorities = [], sites = [] }: DemoPageProps) {
             <DemoThermometerPage
               readings={readings}
               serialStatus={serialStatus}
+              autoFlowEnabled={autoFlowEnabled}
+              guidedActive={guidedStep === "thermometer"}
+              onAdvanceToSmoke={(reason) =>
+                advanceGuidedStep("smoke", "/demo/smoke", reason)
+              }
               onRefreshAll={refreshAll}
             />
           }
         />
         <Route
           path="smoke"
-          element={<DemoSmokePage readings={readings} onRefreshAll={refreshAll} />}
+          element={
+            <DemoSmokePage
+              readings={readings}
+              autoFlowEnabled={autoFlowEnabled}
+              guidedActive={guidedStep === "smoke"}
+              onAdvanceToFinalRisk={(reason) =>
+                advanceGuidedStep("final-risk", "/demo/final-risk", reason)
+              }
+              onRefreshAll={refreshAll}
+            />
+          }
         />
         <Route
           path="voice-agent"
@@ -331,8 +402,23 @@ export function DemoPage({ authorities = [], sites = [] }: DemoPageProps) {
               callMode={callMode}
               authorityPhone={authorityPhone}
               authorityName={authorityName}
+              autoFlowTriggered={guidedStep === "final-risk"}
+              onGuidedFlowComplete={() => setGuidedStep(null)}
               onChangeCallMode={handleCallModeChange}
               onChangeAuthority={handleAuthorityChange}
+              onRefreshAll={refreshAll}
+            />
+          }
+        />
+        <Route
+          path="test"
+          element={
+            <DemoTestPage
+              siteId={siteId}
+              sites={sites}
+              readings={readings}
+              usbPhone={usbPhone}
+              onSelectSite={setSiteId}
               onRefreshAll={refreshAll}
             />
           }

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import time
@@ -366,14 +367,34 @@ async def setup_usb_camera_bridge(
     opened_on_phone = False
     open_detail = ""
     if open_on_phone:
+        # Prefer Google Chrome so `http://localhost:8000` is treated as a Secure Context for getUserMedia
         rc_open, out_open, err_open = await _run_adb(
             adb_bin,
-            ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", cam_url],
+            [
+                "shell",
+                "am",
+                "start",
+                "-a",
+                "android.intent.action.VIEW",
+                "-p",
+                "com.android.chrome",
+                "-d",
+                cam_url,
+            ],
             serial=serial,
             timeout=6.0,
         )
         combined = f"{out_open} {err_open}".strip()
         opened_on_phone = rc_open == 0 and "error:" not in combined.lower()
+        if not opened_on_phone:
+            rc_open, out_open, err_open = await _run_adb(
+                adb_bin,
+                ["shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", cam_url],
+                serial=serial,
+                timeout=6.0,
+            )
+            combined = f"{out_open} {err_open}".strip()
+            opened_on_phone = rc_open == 0 and "error:" not in combined.lower()
         open_detail = combined
 
     reverse_ports = await _get_reverse_ports(adb_bin, serial)
@@ -514,3 +535,103 @@ async def maybe_auto_call_usb_for_demo(site_id: str, script: str) -> Optional[De
         extra={"extra_data": {"site_id": site_id, "status": res.status, "detail": res.detail}},
     )
     return res
+
+
+async def _find_sms_send_coords(adb_bin: str, serial: str) -> Optional[Tuple[int, int]]:
+    """Locate unambiguous Send button bounds in the active Android SMS compose screen."""
+    rc, _, _ = await _run_adb(
+        adb_bin,
+        ["shell", "uiautomator", "dump", "/data/local/tmp/fg_sms.xml"],
+        serial=serial,
+        timeout=5.0,
+    )
+    if rc != 0:
+        return None
+    rc_xml, xml_out, _ = await _run_adb(
+        adb_bin,
+        ["shell", "cat", "/data/local/tmp/fg_sms.xml"],
+        serial=serial,
+        timeout=4.0,
+    )
+    if rc_xml != 0 or "<node" not in xml_out:
+        return None
+    for m in re.finditer(r"<node\b([^>]+)>", xml_out):
+        attrs = m.group(1)
+        if 'clickable="true"' not in attrs and 'enabled="true"' not in attrs:
+            continue
+        rid = re.search(r'resource-id="([^"]*)"', attrs)
+        desc = re.search(r'content-desc="([^"]*)"', attrs)
+        txt = re.search(r'text="([^"]*)"', attrs)
+        rid_v = (rid.group(1) if rid else "").lower()
+        desc_v = (desc.group(1) if desc else "").strip().lower()
+        txt_v = (txt.group(1) if txt else "").strip().lower()
+        is_send_id = any(k in rid_v for k in ("send_message_button", "send_btn", "compose_send"))
+        is_send_label = desc_v in ("send", "send sms", "send message") or txt_v in ("send", "send sms")
+        if is_send_id or is_send_label:
+            bm = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', attrs)
+            if bm:
+                x1, y1, x2, y2 = (int(bm.group(1)), int(bm.group(2)), int(bm.group(3)), int(bm.group(4)))
+                return ((x1 + x2) // 2, (y1 + y2) // 2)
+    return None
+
+
+async def send_usb_phone_sms(to_number: str, message: str, auto_tap_send: bool = True) -> DeliveryResult:
+    """Demo-only: compose concise SMS and dispatch via USB-connected Android phone's SIM card."""
+    clean_number = clean_phone_number(to_number)
+    if not clean_number:
+        return DeliveryResult(status="failed", provider="android_usb_sms", detail="Invalid phone number")
+
+    status = await get_usb_phone_status()
+    if not status["connected"] or not status["serial"] or not status["adb_path"]:
+        return DeliveryResult(status="failed", provider="android_usb_sms", detail=status["hint"])
+
+    adb_bin = str(status["adb_path"])
+    serial = str(status["serial"])
+    model = status["model"] or "Android Phone"
+    carrier = status.get("carrier") or "SIM"
+    safe_msg = " ".join(message.split())[:158]
+
+    try:
+        rc, out, err = await _run_adb(
+            adb_bin,
+            [
+                "shell",
+                "am",
+                "start",
+                "-a",
+                "android.intent.action.SENDTO",
+                "-d",
+                shlex.quote(f"smsto:{clean_number}"),
+                "--es",
+                "sms_body",
+                shlex.quote(safe_msg),
+            ],
+            serial=serial,
+            timeout=6.0,
+        )
+        combined = f"{out} {err}".strip()
+        if rc == 0 and "error:" not in combined.lower():
+            tapped = False
+            if auto_tap_send:
+                await asyncio.sleep(1.1)
+                coords = await _find_sms_send_coords(adb_bin, serial)
+                if coords is not None:
+                    rc_tap, _, _ = await _run_adb(
+                        adb_bin,
+                        ["shell", "input", "tap", str(coords[0]), str(coords[1])],
+                        serial=serial,
+                        timeout=4.0,
+                    )
+                    tapped = rc_tap == 0
+            return DeliveryResult(
+                status="sent",
+                provider="android_usb_sms",
+                detail=(
+                    f"USB Phone ({model}) sent SIM SMS via {carrier} to {clean_number}."
+                    if tapped
+                    else f"Opened short SIM SMS on {model} ({carrier}) to {clean_number} — tap Send on phone."
+                ),
+            )
+        return DeliveryResult(status="failed", provider="android_usb_sms", detail=combined[:200] or "SMS intent failed")
+    except Exception as exc:
+        return DeliveryResult(status="failed", provider="android_usb_sms", detail=str(exc))

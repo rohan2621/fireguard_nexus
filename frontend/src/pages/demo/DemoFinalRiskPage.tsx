@@ -2,10 +2,13 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Activity,
+  Banknote,
   Camera,
   Check,
   CheckCircle2,
   Flame,
+  MapPin,
+  MessageSquare,
   PhoneCall,
   RefreshCw,
   ShieldAlert,
@@ -19,6 +22,7 @@ import type {
   ExhibitionConfig,
   ExhibitionEventItem,
   ExhibitionReadings,
+  NotifyNearestAuthorityResult,
   Site,
   SystemVerificationState,
   UsbPhoneStatus,
@@ -81,6 +85,8 @@ interface Props {
   callMode: "auto" | "manual";
   authorityPhone: string;
   authorityName: string;
+  autoFlowTriggered?: boolean;
+  onGuidedFlowComplete?: () => void;
   onChangeCallMode: (mode: "auto" | "manual") => void;
   onChangeAuthority: (name: string, phone: string) => void;
   onRefreshAll: () => void;
@@ -96,6 +102,8 @@ export function DemoFinalRiskPage({
   callMode,
   authorityPhone,
   authorityName,
+  autoFlowTriggered = false,
+  onGuidedFlowComplete,
   onChangeCallMode,
   onChangeAuthority,
   onRefreshAll,
@@ -103,8 +111,18 @@ export function DemoFinalRiskPage({
   const addToast = useAppStore((s) => s.addToast);
   const [busyCall, setBusyCall] = useState(false);
   const [busyEval, setBusyEval] = useState(false);
+  const [busyNotify, setBusyNotify] = useState(false);
   const [busyCfg, setBusyCfg] = useState(false);
+  const [openUsbSms, setOpenUsbSms] = useState<boolean>(Boolean(usbPhone?.connected));
   const [callStatusNote, setCallStatusNote] = useState<string | null>(null);
+  const [notifyResult, setNotifyResult] = useState<NotifyNearestAuthorityResult | null>(null);
+  const autoNotifiedRef = React.useRef(false);
+
+  useEffect(() => {
+    if (usbPhone?.connected) {
+      setOpenUsbSms(true);
+    }
+  }, [usbPhone?.connected]);
 
   // Configurable thresholds form state
   const [cfgForm, setCfgForm] = useState<ExhibitionConfig>({
@@ -135,9 +153,58 @@ export function DemoFinalRiskPage({
   }, [authorities, site]);
 
   const risk = readings?.calculated_risk;
+  const impact = readings?.impact_estimate;
   const cam = readings?.camera;
   const therm = readings?.thermometer;
   const smoke = readings?.smoke_detector;
+
+  const sendNearestAuthorityMessage = React.useCallback(
+    async (opts?: { isAuto?: boolean }) => {
+      setBusyNotify(true);
+      try {
+        const res = await apiClient.notifyNearestAuthority({
+          site_id: siteId,
+          custom_phone: authorityPhone.trim() || undefined,
+          open_usb_sms: openUsbSms,
+        });
+        setNotifyResult(res);
+        setCallStatusNote(
+          `Message sent to nearest authority: ${res.nearest_authority.name} (${res.nearest_authority.phone}, ${res.nearest_authority.distance_km} km)`
+        );
+        onRefreshAll();
+        addToast({
+          title: opts?.isAuto
+            ? `Auto-Messaged Nearest Authority (${res.nearest_authority.name})`
+            : `Alert Sent to ${res.nearest_authority.name}`,
+          description: `${res.nearest_authority.phone} • ${res.nearest_authority.distance_km} km away`,
+          level: "EXTREME",
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to send alert message";
+        setCallStatusNote(msg);
+        addToast({ title: "Authority Message Error", description: msg, level: "HIGH" });
+      } finally {
+        setBusyNotify(false);
+      }
+    },
+    [siteId, authorityPhone, openUsbSms, onRefreshAll, addToast]
+  );
+
+  useEffect(() => {
+    if (!autoFlowTriggered) {
+      autoNotifiedRef.current = false;
+      return;
+    }
+    if (autoNotifiedRef.current) return;
+    if (!impact) {
+      onGuidedFlowComplete?.();
+      return;
+    }
+    autoNotifiedRef.current = true;
+    void sendNearestAuthorityMessage({ isAuto: true }).finally(() => {
+      onGuidedFlowComplete?.();
+    });
+  }, [autoFlowTriggered, impact, onGuidedFlowComplete, sendNearestAuthorityMessage]);
 
   const systemState: SystemVerificationState = risk?.system_state ?? "CAMERA_OFFLINE";
   const stateVisual = STATE_STYLES[systemState] ?? STATE_STYLES.CAMERA_OFFLINE;
@@ -502,8 +569,175 @@ export function DemoFinalRiskPage({
               {callStatusNote}
             </div>
           )}
+
+          <div className="pt-2 border-t border-fgborder space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={busyNotify || !impact}
+                onClick={() => void sendNearestAuthorityMessage()}
+                className="flex-1 inline-flex items-center justify-center gap-2 rounded-[3px] bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                {busyNotify
+                  ? "Sending Short SIM SMS..."
+                  : usbPhone?.connected
+                    ? "Send SIM SMS to Nearest Authority"
+                    : "Send Alert Msg to Nearest Authority"}
+              </button>
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-fgmuted cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={openUsbSms}
+                  onChange={(e) => setOpenUsbSms(e.target.checked)}
+                  disabled={!usbPhone?.connected}
+                  className="rounded border-fgborder"
+                />
+                <span>Send via Phone SIM</span>
+              </label>
+            </div>
+            {!impact && (
+              <div className="text-[11px] text-fgmuted">
+                Spread, financial loss, and auto-alert message unlock once fire is detected in camera/sensors.
+              </div>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* 2B: Estimated Spread Coverage, Economic Loss & Nearest Authority Dispatch */}
+      {impact && (
+        <div className="rounded-[4px] border border-red-500/45 bg-surface p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Banknote className="h-5 w-5 text-red-400" />
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-fgtext">
+                  Estimated Fire Spread Coverage &amp; Economic Waste
+                </h2>
+                <p className="text-xs text-fgmuted">
+                  Real wind-ellipse projection ({impact.weather_inputs.humidity_pct}% RH via{" "}
+                  {impact.weather_inputs.humidity_source}, {impact.weather_inputs.wind_speed_ms} m/s wind,{" "}
+                  {impact.weather_inputs.slope_deg}° slope)
+                </p>
+              </div>
+            </div>
+            <div className="text-right text-xs font-mono-num">
+              <div className="font-bold text-red-400">
+                Spread Rate: {impact.head_ros_kmh} km/h ({impact.spread_bearing_deg}°)
+              </div>
+              <div className="text-fgmuted">
+                Nearest Authority: {impact.authorities_nearby[0]?.name ?? "N/A"} (
+                {impact.authorities_nearby[0]?.distance_km ?? "--"} km)
+              </div>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-[4px] border border-fgborder bg-elevated/60 p-3.5 space-y-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-fgmuted">
+                Est. Economic Loss (60 min)
+              </div>
+              <div className="text-2xl font-bold font-mono-num text-red-400">
+                {impact.economic_impact.horizon_60m.formatted_npr}
+              </div>
+              <div className="text-[11px] font-mono-num text-fgmuted">
+                ≈ ${impact.economic_impact.horizon_60m.total_usd.toLocaleString()} USD •{" "}
+                {impact.economic_impact.horizon_60m.hectares} ha
+              </div>
+            </div>
+
+            <div className="rounded-[4px] border border-fgborder bg-elevated/60 p-3.5 space-y-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-fgmuted">
+                Est. Economic Loss (120 min)
+              </div>
+              <div className="text-2xl font-bold font-mono-num text-orange-400">
+                {impact.economic_impact.horizon_120m.formatted_npr}
+              </div>
+              <div className="text-[11px] font-mono-num text-fgmuted">
+                ≈ ${impact.economic_impact.horizon_120m.total_usd.toLocaleString()} USD •{" "}
+                {impact.economic_impact.horizon_120m.hectares} ha
+              </div>
+            </div>
+
+            <div className="rounded-[4px] border border-fgborder bg-elevated/60 p-3.5 space-y-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-fgmuted">
+                Projected Burn Area Coverage
+              </div>
+              <div className="text-xs font-mono-num text-fgtext space-y-0.5 pt-0.5">
+                <div>
+                  30m: <b>{impact.horizons["30"]?.area_hectares ?? 0} ha</b> ({impact.horizons["30"]?.head_km ?? 0} km)
+                </div>
+                <div>
+                  60m: <b>{impact.horizons["60"]?.area_hectares ?? 0} ha</b> ({impact.horizons["60"]?.head_km ?? 0} km)
+                </div>
+                <div>
+                  120m: <b>{impact.horizons["120"]?.area_hectares ?? 0} ha</b> ({impact.horizons["120"]?.head_km ?? 0} km)
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-[4px] border border-fgborder bg-elevated/60 p-3.5 space-y-1">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-fgmuted">
+                60-Min Waste Breakdown
+              </div>
+              <div className="text-[11px] font-mono-num text-fgmuted space-y-0.5 pt-0.5">
+                <div>
+                  Timber/Biomass: NPR{" "}
+                  {(impact.economic_impact.horizon_60m.timber_loss_npr / 100000).toFixed(2)}L
+                </div>
+                <div>
+                  Ecology/Carbon: NPR{" "}
+                  {(impact.economic_impact.horizon_60m.ecology_loss_npr / 100000).toFixed(2)}L
+                </div>
+                <div>
+                  Suppression Ops: NPR{" "}
+                  {(impact.economic_impact.horizon_60m.suppression_cost_npr / 100000).toFixed(2)}L
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {impact.sites_at_risk.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fgmuted">
+              <MapPin className="h-3.5 w-3.5 text-amber-400" />
+              <span className="font-semibold text-fgtext">Zones in spread path:</span>
+              {impact.sites_at_risk.slice(0, 5).map((s) => (
+                <span
+                  key={s.id}
+                  className="rounded-[3px] border border-fgborder bg-elevated px-2 py-0.5 font-mono-num"
+                >
+                  {s.name} ({s.distance_km} km)
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="text-[11px] text-fgmuted">{impact.economic_impact.methodology}</div>
+
+          {notifyResult && (
+            <div className="rounded-[4px] border border-emerald-500/40 bg-emerald-500/10 p-3 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-emerald-400">
+                <span>
+                  Alert Message Sent to Nearest Authority: {notifyResult.nearest_authority.name} (
+                  {notifyResult.nearest_authority.phone} • {notifyResult.nearest_authority.distance_km} km)
+                </span>
+                <span className="font-mono-num text-[10px]">
+                  {notifyResult.alerts_sent[0]?.status.toUpperCase()} ({notifyResult.alerts_sent[0]?.provider})
+                </span>
+              </div>
+              <pre className="whitespace-pre-wrap text-[11px] font-mono-num text-fgtext bg-surface/60 rounded-[3px] p-2.5 border border-fgborder">
+                {notifyResult.sms_preview}
+              </pre>
+              {notifyResult.usb_sms_result && (
+                <div className="text-[11px] font-mono-num text-emerald-300">
+                  SIM SMS Status: {notifyResult.usb_sms_result.detail}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 3. F: Threshold Controls & E: Real Event History */}
       <div className="grid gap-5 lg:grid-cols-12">

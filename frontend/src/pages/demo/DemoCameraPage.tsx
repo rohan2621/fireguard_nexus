@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowRight,
   Camera,
   ExternalLink,
+  FlaskConical,
   Play,
   RefreshCw,
   RotateCcw,
@@ -12,18 +14,33 @@ import {
   Usb,
 } from "lucide-react";
 import { apiClient, API_BASE_URL } from "@/api/client";
-import type { DetectionBox, ExhibitionReadings, UsbPhoneStatus } from "@/api/types";
+import type { DemoTestSimResult, DetectionBox, ExhibitionReadings, Site, UsbPhoneStatus } from "@/api/types";
+import { TestImpactModal } from "@/components/demo/TestImpactModal";
 import { useAppStore } from "@/store/useAppStore";
 
 interface Props {
   siteId: string;
+  sites?: Site[];
   readings?: ExhibitionReadings;
   usbPhone?: UsbPhoneStatus;
   usbError: boolean;
+  autoFlowEnabled?: boolean;
+  onSelectSite?: (siteId: string) => void;
+  onAdvanceToThermometer?: (reason: string) => void;
   onRefreshAll: () => void;
 }
 
-export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefreshAll }: Props) {
+export function DemoCameraPage({
+  siteId,
+  sites = [],
+  readings,
+  usbPhone,
+  usbError,
+  autoFlowEnabled = false,
+  onSelectSite,
+  onAdvanceToThermometer,
+  onRefreshAll,
+}: Props) {
   const qc = useQueryClient();
   const addToast = useAppStore((s) => s.addToast);
   const [camStreaming, setCamStreaming] = useState(false);
@@ -42,6 +59,7 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const camCaptureRef = useRef<HTMLInputElement | null>(null);
   const siteIdRef = useRef(siteId);
   siteIdRef.current = siteId;
   const addToastRef = useRef(addToast);
@@ -59,10 +77,18 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
     let timer: number | null = null;
     let inFlight = false;
 
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCamStreaming(false);
+      setCamNote("Live video requires HTTPS or http://localhost. Use 'Take Phone Photo' or USB Phone Camera.");
+      addToastRef.current({
+        title: "Live webcam blocked on insecure HTTP URL",
+        description: "On mobile, use 'Take Phone Photo' or open /satellite-cam via USB localhost:8000 in Chrome.",
+        level: "HIGH",
+      });
+      return;
+    }
+
     const openWebcam = async (): Promise<MediaStream> => {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error("Camera API unavailable in this browser context");
-      }
       const attempts: MediaStreamConstraints[] = [
         { video: { facingMode: { ideal: "environment" }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
         { video: true, audio: false },
@@ -125,6 +151,18 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
                 );
                 setFrameTick((t) => t + 1);
                 qc.invalidateQueries({ queryKey: ["exhibition-readings", activeSite] });
+                if (
+                  res.confirmed ||
+                  res.is_real_fire ||
+                  res.prediction === "REAL_FIRE" ||
+                  res.prediction === "SUSPECTED_FIRE"
+                ) {
+                  handleDetectedFireTransition(
+                    res.prediction ?? "REAL_FIRE",
+                    res.confidence,
+                    `det-${res.detection_id}`
+                  );
+                }
               } catch (err) {
                 if (!cancelled) {
                   setCamNote(err instanceof Error ? `Frame error: ${err.message}` : "Transient frame error");
@@ -141,10 +179,16 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
         timer = window.setInterval(sendFrame, 2000);
         window.setTimeout(sendFrame, 350);
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
           setCamStreaming(false);
-          addToastRef.current({ title: "Camera access denied or unavailable", level: "HIGH" });
+          const isDenied =
+            err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
+          const msg = isDenied
+            ? "Browser blocked camera without prompting. Open in Chrome via USB localhost or reset site Camera permission, or tap 'Take Phone Photo'."
+            : err?.message || "Camera access denied or unavailable";
+          setCamNote(msg);
+          addToastRef.current({ title: "Camera access denied or unavailable", description: msg, level: "HIGH" });
         }
       });
 
@@ -178,6 +222,18 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
         description: `Confidence ${(res.confidence * 100).toFixed(1)}%`,
         level: res.confirmed ? "EXTREME" : "INFO",
       });
+      if (
+        res.confirmed ||
+        res.is_real_fire ||
+        res.prediction === "REAL_FIRE" ||
+        res.prediction === "SUSPECTED_FIRE"
+      ) {
+        handleDetectedFireTransition(
+          res.prediction ?? "REAL_FIRE",
+          res.confidence,
+          `det-${res.detection_id}`
+        );
+      }
     } finally {
       e.target.value = "";
     }
@@ -209,12 +265,145 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
   const aiEnabled = ai?.processing_enabled ?? true;
   const [busyAiToggle, setBusyAiToggle] = useState(false);
   const [busyReset, setBusyReset] = useState(false);
+  const handledFireTsRef = useRef<string | null>(readings?.camera?.ts ?? null);
+  const lastTriggeredAtRef = useRef<number>(0);
+  const pendingAdvanceTimerRef = useRef<number | null>(null);
+
+  // Live Stream Test Mode (shows Brigade + Cost + Sound Popup while streaming, NO SMS)
+  const [streamTestSiteId, setStreamTestSiteId] = useState(siteId);
+  const [streamTestPopupMode, setStreamTestPopupMode] = useState(false);
+  const [streamTestSmsOption, setStreamTestSmsOption] = useState(false);
+  const [busyStreamTest, setBusyStreamTest] = useState(false);
+  const [streamTestResult, setStreamTestResult] = useState<DemoTestSimResult | null>(null);
+  const [streamPopupOpen, setStreamPopupOpen] = useState(false);
+  const [streamPopupImg, setStreamPopupImg] = useState<string | null>(null);
+  const [streamSoundKey, setStreamSoundKey] = useState(0);
+
+  useEffect(() => {
+    setStreamTestSiteId(siteId);
+  }, [siteId]);
+
+  const captureCurrentStreamImage = React.useCallback((): string | null => {
+    const v = videoRef.current;
+    if (camStreaming && v && v.videoWidth > 0) {
+      const snap = document.createElement("canvas");
+      snap.width = 480;
+      snap.height = Math.max(270, Math.round((480 * v.videoHeight) / v.videoWidth));
+      snap.getContext("2d")?.drawImage(v, 0, 0, snap.width, snap.height);
+      return snap.toDataURL("image/jpeg", 0.85);
+    }
+    return displayFrameUrl;
+  }, [camStreaming, displayFrameUrl]);
+
+  const triggerStreamImpactTest = React.useCallback(
+    async (confOverride?: number) => {
+      setBusyStreamTest(true);
+      try {
+        const snapshotImg = captureCurrentStreamImage();
+        const conf =
+          confOverride ??
+          (readings?.camera?.confidence !== null && readings?.camera?.confidence !== undefined
+            ? Math.max(0.55, readings.camera.confidence)
+            : 0.85);
+        const res = await apiClient.runDemoTestSimulation({
+          site_id: streamTestSiteId,
+          scenario: "active_fire",
+          camera_conf: conf,
+          temperature_c: readings?.thermometer?.temperature_c ?? 39.0,
+          humidity_pct: readings?.thermometer?.humidity_pct ?? 30.0,
+          wind_speed_ms: 7.0,
+          wind_dir_deg: 225,
+          smoke_raw: readings?.smoke_detector?.smoke_raw ?? 480,
+        });
+        setStreamPopupImg(snapshotImg);
+        setStreamTestResult(res);
+        setStreamPopupOpen(true);
+        setStreamSoundKey((k) => k + 1);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Live stream test failed";
+        addToast({ title: "Stream Test Error", description: msg, level: "HIGH" });
+      } finally {
+        setBusyStreamTest(false);
+      }
+    },
+    [
+      captureCurrentStreamImage,
+      readings?.camera?.confidence,
+      readings?.thermometer?.temperature_c,
+      readings?.thermometer?.humidity_pct,
+      readings?.smoke_detector?.smoke_raw,
+      streamTestSiteId,
+      addToast,
+    ]
+  );
+
+  const triggerStreamTestRef = useRef(triggerStreamImpactTest);
+  triggerStreamTestRef.current = triggerStreamImpactTest;
+  const advanceToThermRef = useRef(onAdvanceToThermometer);
+  advanceToThermRef.current = onAdvanceToThermometer;
+  const autoFlowRef = useRef(autoFlowEnabled);
+  autoFlowRef.current = autoFlowEnabled;
+  const streamTestPopupModeRef = useRef(streamTestPopupMode);
+  streamTestPopupModeRef.current = streamTestPopupMode;
+
+  const handleDetectedFireTransition = React.useCallback(
+    (prediction: string | undefined, confidence: number, dedupeKey: string) => {
+      if (handledFireTsRef.current === dedupeKey) return;
+      handledFireTsRef.current = dedupeKey;
+      const nowMs = Date.now();
+      if (nowMs - lastTriggeredAtRef.current < 4000) return;
+      lastTriggeredAtRef.current = nowMs;
+
+      if (streamTestPopupModeRef.current) {
+        void triggerStreamTestRef.current(confidence);
+        return;
+      }
+
+      if (!autoFlowRef.current || !advanceToThermRef.current) return;
+      if (pendingAdvanceTimerRef.current !== null) return;
+
+      setCamStreaming(false);
+      const label = prediction ?? "FIRE";
+      setCamNote(`🔥 ${label} detected — moving to 2. Thermometer check...`);
+      pendingAdvanceTimerRef.current = window.setTimeout(() => {
+        pendingAdvanceTimerRef.current = null;
+        advanceToThermRef.current?.(
+          `Camera detected ${label} (${Math.round(confidence * 100)}%) — reading DHT11 Temperature next...`
+        );
+      }, 1100);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (pendingAdvanceTimerRef.current !== null) {
+        window.clearTimeout(pendingAdvanceTimerRef.current);
+        pendingAdvanceTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!cam?.has_reading || !cam.ts) return;
+    const isFire =
+      cam.confirmed ||
+      cam.prediction === "REAL_FIRE" ||
+      cam.prediction === "SUSPECTED_FIRE";
+    if (!isFire) return;
+    handleDetectedFireTransition(cam.prediction, cam.confidence ?? 0.6, cam.ts);
+  }, [cam?.has_reading, cam?.ts, cam?.confirmed, cam?.prediction, cam?.confidence, handleDetectedFireTransition]);
 
   const handleResetCamera = async (opts?: { silentToast?: boolean }) => {
+    if (pendingAdvanceTimerRef.current !== null) {
+      window.clearTimeout(pendingAdvanceTimerRef.current);
+      pendingAdvanceTimerRef.current = null;
+    }
     setBusyReset(true);
     setCamStreaming(false);
     setLiveDetections(null);
     setDisplayFrameUrl(null);
+    handledFireTsRef.current = null;
     try {
       await apiClient.resetExhibitionCamera(siteId);
       setCamNote("Camera reset — ready for next scan");
@@ -233,7 +422,10 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
 
   const handleToggleWebcam = () => {
     if (camStreaming) {
-      void handleResetCamera({ silentToast: true });
+      setCamStreaming(false);
+      if (autoFlowEnabled && onAdvanceToThermometer) {
+        onAdvanceToThermometer("Camera streaming closed — verifying DHT11 Temperature next...");
+      }
     } else {
       setCamStreaming(true);
     }
@@ -462,6 +654,22 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
           </button>
 
           <input ref={fileInputRef} type="file" accept="image/*" onChange={handleUploadImage} className="hidden" />
+          <input
+            ref={camCaptureRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            onChange={handleUploadImage}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => camCaptureRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-[3px] border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs font-semibold text-sky-400 hover:bg-sky-500/20"
+          >
+            <Camera className="h-3.5 w-3.5" />
+            Take Phone Photo
+          </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
@@ -491,6 +699,17 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
             <RotateCcw className="h-3.5 w-3.5" />
             {busyReset ? "Resetting..." : "Reset Camera"}
           </button>
+
+          {onAdvanceToThermometer && (
+            <button
+              type="button"
+              onClick={() => onAdvanceToThermometer("Proceeding to Thermometer verification...")}
+              className="inline-flex items-center gap-1.5 rounded-[3px] border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/20"
+            >
+              Next: Thermometer
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -589,7 +808,76 @@ export function DemoCameraPage({ siteId, readings, usbPhone, usbError, onRefresh
             {bridgeNote}
           </div>
         )}
+
+        {/* Live Stream Test Section (No SMS) */}
+        <div className="pt-3 border-t border-fgborder space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <FlaskConical className="h-3.5 w-3.5 text-amber-400" />
+              <span className="text-xs font-bold uppercase tracking-wider text-fgtext">
+                Test While Streaming (No SMS)
+              </span>
+            </div>
+            <span className="rounded-[2px] border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-bold font-mono-num text-emerald-400">
+              SMS OFF
+            </span>
+          </div>
+
+          {sites.length > 0 && (
+            <select
+              value={streamTestSiteId}
+              onChange={(e) => {
+                setStreamTestSiteId(e.target.value);
+                onSelectSite?.(e.target.value);
+              }}
+              className="w-full rounded-[3px] border border-fgborder bg-elevated px-2.5 py-1.5 text-xs text-fgtext"
+            >
+              {sites.map((s) => (
+                <option key={s.id} value={s.id}>
+                  Test Location: {s.name} ({s.district})
+                </option>
+              ))}
+            </select>
+          )}
+
+          <label className="flex items-center gap-2 text-[11px] text-fgmuted cursor-pointer">
+            <input
+              type="checkbox"
+              checked={streamTestPopupMode}
+              onChange={(e) => setStreamTestPopupMode(e.target.checked)}
+            />
+            <span>Auto-popup Brigades &amp; Cost with Sound when live stream detects flame</span>
+          </label>
+
+          <label className="flex items-center gap-2 text-[11px] text-fgmuted cursor-pointer">
+            <input
+              type="checkbox"
+              checked={streamTestSmsOption}
+              onChange={(e) => setStreamTestSmsOption(e.target.checked)}
+            />
+            <span>Show optional SMS button inside popup (OFF by default)</span>
+          </label>
+
+          <button
+            type="button"
+            disabled={busyStreamTest}
+            onClick={() => void triggerStreamImpactTest()}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-[3px] border border-amber-500/50 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/25 disabled:opacity-50"
+          >
+            <FlaskConical className="h-3.5 w-3.5" />
+            {busyStreamTest ? "Calculating..." : "Test Current Stream Frame (Popup + Sound)"}
+          </button>
+        </div>
       </div>
+
+      <TestImpactModal
+        open={streamPopupOpen}
+        simResult={streamTestResult}
+        imageUrl={streamPopupImg}
+        allowSmsOption={streamTestSmsOption}
+        soundTriggerKey={streamSoundKey}
+        onClose={() => setStreamPopupOpen(false)}
+      />
     </div>
   );
 }

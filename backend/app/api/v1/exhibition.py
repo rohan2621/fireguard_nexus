@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse, HTMLResponse, Response
@@ -14,15 +14,18 @@ from app.api.deps import get_repo
 from app.config import get_settings
 from app.db.models import Alert
 from app.db.repository import Repository
-from app.services.alerts import AlertService
+from app.services.alerts import AlertService, build_bilingual_alert_payload
 from app.services.cache import get_cache
+from app.services.notifications import get_notification_provider
 from app.services.risk import RiskInput, get_risk_model, score_to_level
 from app.services.serial_bridge import get_serial_manager
+from app.services.spread import simulate_fire_spread
 from app.services.usb_phone import (
     clean_phone_number,
     get_usb_phone_status,
     maybe_auto_call_usb_for_demo,
     place_usb_phone_call,
+    send_usb_phone_sms,
     set_demo_auto_call_config,
     setup_usb_camera_bridge,
 )
@@ -196,6 +199,63 @@ def compute_exhibition_risk(
     }
 
 
+async def _compute_site_impact(
+    repo: Repository,
+    site: Any,
+    humidity_pct: Optional[float],
+    wind_speed_ms: Optional[float],
+    risk_score: float,
+) -> Dict[str, Any]:
+    """Compute spread coverage & estimated economic waste using real sensor/site weather inputs."""
+    latest_site_tel = await repo.get_latest_telemetry(site.id)
+    if humidity_pct is not None:
+        eff_hum = float(humidity_pct)
+        hum_source = "dht11_sensor"
+    elif latest_site_tel is not None:
+        eff_hum = float(latest_site_tel.humidity_pct)
+        hum_source = "site_weather"
+    else:
+        eff_hum = 50.0
+        hum_source = "baseline"
+
+    eff_wind = float(wind_speed_ms) if wind_speed_ms and wind_speed_ms > 0 else (
+        float(latest_site_tel.wind_speed_ms) if latest_site_tel is not None else 3.2
+    )
+    wind_dir = float(latest_site_tel.wind_dir_deg) if latest_site_tel and latest_site_tel.wind_dir_deg is not None else 225.0
+
+    sites = await repo.list_sites()
+    authorities = await repo.list_authorities(active_only=True)
+    sim = simulate_fire_spread(
+        lat=site.lat,
+        lon=site.lon,
+        wind_speed_ms=eff_wind,
+        wind_dir_deg=wind_dir,
+        humidity_pct=eff_hum,
+        slope_deg=site.slope_deg,
+        sites=sites,
+        authorities=authorities,
+        risk_score=risk_score,
+    )
+    summary = sim["spread_summary"]
+    return {
+        "weather_inputs": {
+            "humidity_pct": round(eff_hum, 1),
+            "humidity_source": hum_source,
+            "wind_speed_ms": round(eff_wind, 1),
+            "wind_dir_deg": round(wind_dir, 1),
+            "slope_deg": round(site.slope_deg, 1),
+        },
+        "head_ros_kmh": summary["head_ros_kmh"],
+        "spread_bearing_deg": summary["spread_bearing_deg"],
+        "horizons": summary["horizons"],
+        "economic_impact": summary["economic_impact"],
+        "brigade_dispatch": summary["brigade_dispatch"],
+        "sites_at_risk": sim["sites_at_risk"],
+        "authorities_nearby": sim["authorities_nearby"],
+        "disclaimer": sim["disclaimer"],
+    }
+
+
 @api_router_exhibition.get("/readings")
 async def get_exhibition_readings(
     site_id: str = Query(default="site-chitwan-kasara"),
@@ -276,6 +336,23 @@ async def get_exhibition_readings(
     frame_w = int(first_box.get("frame_w") or 480)
     frame_h = int(first_box.get("frame_h") or 360)
 
+    fire_indicated = bool(
+        calculated["real_fire"]
+        or calculated["system_state"] in ("FIRE_CONFIRMED", "POSSIBLE_FIRE", "IMAGE_WARNING")
+        or cam_pred in ("REAL_FIRE", "SUSPECTED_FIRE")
+    )
+    impact_estimate = (
+        await _compute_site_impact(
+            repo=repo,
+            site=site,
+            humidity_pct=humidity_pct,
+            wind_speed_ms=wind_ms,
+            risk_score=float(calculated["score"]),
+        )
+        if fire_indicated
+        else None
+    )
+
     return {
         "site_id": site.id,
         "site_name": site.name,
@@ -313,6 +390,7 @@ async def get_exhibition_readings(
             "ts": smoke_cache.get("ts") if smoke_cache else None,
         },
         "calculated_risk": calculated,
+        "impact_estimate": impact_estimate,
         "thresholds": asdict(cfg),
         "system_overview": {
             "operational_status": "DEMO_MODE" if get_settings().DEMO_MODE else "PRODUCTION_MODE",
@@ -682,6 +760,261 @@ async def usb_phone_place_call(body: UsbCallIn, repo: Repository = Depends(get_r
         "status": saved.status,
         "provider": res.provider,
         "detail": res.detail,
+    }
+
+
+class NotifyNearestIn(BaseModel):
+    site_id: str = "site-chitwan-kasara"
+    custom_phone: Optional[str] = None
+    open_usb_sms: bool = False
+
+
+@api_router_exhibition.post("/notify-nearest-authority")
+async def notify_nearest_authority_with_impact(
+    body: NotifyNearestIn,
+    repo: Repository = Depends(get_repo),
+) -> dict:
+    """Send fire spread coverage, estimated economic loss, & coordinates message to nearest authority."""
+    site = await repo.get_site(body.site_id)
+    if not site:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Site not found")
+
+    cfg = get_exhibition_thresholds()
+    now = datetime.now(timezone.utc)
+    recent_dets = await repo.get_recent_detections(body.site_id, minutes=60)
+    latest_det = recent_dets[0] if recent_dets else None
+    latest_tel = await repo.get_latest_telemetry(body.site_id, source="sensor", exclude_simulated=True)
+    if latest_tel is not None:
+        tel_ts_check = latest_tel.ts if latest_tel.ts.tzinfo else latest_tel.ts.replace(tzinfo=timezone.utc)
+        if (now - tel_ts_check) > timedelta(minutes=60):
+            latest_tel = None
+    smoke_cache = await get_cache().get(f"smoke:{body.site_id}")
+    smoke_raw = int(smoke_cache["smoke_raw"]) if smoke_cache and "smoke_raw" in smoke_cache else None
+    temp_c = round(float(latest_tel.temperature_c), 1) if latest_tel else None
+    humidity_pct = round(float(latest_tel.humidity_pct), 1) if latest_tel else None
+    wind_ms = round(float(latest_tel.wind_speed_ms), 1) if latest_tel else None
+
+    sensor_fresh = False
+    if latest_tel is not None:
+        ts = latest_tel.ts if latest_tel.ts.tzinfo else latest_tel.ts.replace(tzinfo=timezone.utc)
+        sensor_fresh = (now - ts) <= timedelta(minutes=cfg.sensor_stale_minutes)
+
+    cam_conf = round(float(latest_det.confidence), 3) if latest_det else None
+    cam_confirmed = bool(latest_det.confirmed) if latest_det else False
+    camera_fresh = False
+    if latest_det is not None and latest_det.created_at is not None:
+        dts = latest_det.created_at if latest_det.created_at.tzinfo else latest_det.created_at.replace(tzinfo=timezone.utc)
+        camera_fresh = (now - dts) <= timedelta(minutes=cfg.camera_stale_minutes)
+
+    calculated = compute_exhibition_risk(
+        camera_conf=cam_conf,
+        camera_confirmed=cam_confirmed,
+        temperature_c=temp_c,
+        humidity_pct=humidity_pct,
+        smoke_raw=smoke_raw,
+        camera_fresh=camera_fresh,
+        sensor_fresh=sensor_fresh or smoke_raw is not None,
+        thresholds=cfg,
+    )
+    impact = await _compute_site_impact(
+        repo=repo,
+        site=site,
+        humidity_pct=humidity_pct,
+        wind_speed_ms=wind_ms,
+        risk_score=float(calculated["score"]),
+    )
+
+    nearest = await repo.find_nearest_authorities(site.lat, site.lon, limit=2)
+    if not nearest:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active authorities configured")
+
+    h60 = impact["horizons"]["60"]
+    h120 = impact["horizons"]["120"]
+    econ60 = impact["economic_impact"]["horizon_60m"]
+    econ120 = impact["economic_impact"]["horizon_120m"]
+    provider = get_notification_provider()
+
+    sent_alerts: List[Dict[str, Any]] = []
+    preview_sms = ""
+    targets: List[Tuple[Optional[Any], float, str, str]] = []
+    if body.custom_phone and clean_phone_number(body.custom_phone):
+        auth0, dist0 = nearest[0]
+        targets.append((auth0, dist0, f"{auth0.name} (Custom)", clean_phone_number(body.custom_phone)))
+    else:
+        for auth, dist_km in nearest:
+            targets.append((auth, dist_km, auth.name, auth.phone))
+
+    for auth, dist_km, disp_name, phone in targets:
+        payload = build_bilingual_alert_payload(
+            site, calculated["level"], calculated["score"], dist_km, reason="exhibition_impact_dispatch"
+        )
+        impact_summary_line = (
+            f"Projected 60m spread: {h60['area_hectares']} ha ({h60['head_km']} km), "
+            f"120m: {h120['area_hectares']} ha | Est. Risk Loss: {econ60['formatted_npr']} (60m) / {econ120['formatted_npr']} (120m)."
+        )
+        short_sms = (
+            f"FIREGUARD ALERT: Fire at {site.name} ({round(calculated['score'])}/100). "
+            f"Spread: {h60['area_hectares']}ha ({h60['head_km']}km). "
+            f"Est loss: {econ60['formatted_npr']}. maps.google.com/?q={site.lat:.4f},{site.lon:.4f}"
+        )[:158]
+        if not preview_sms:
+            preview_sms = short_sms
+        payload["impact_summary"] = impact_summary_line
+        payload["combined_sms"] = short_sms
+
+        res = await provider.send_sms(phone, short_sms)
+        row = await repo.add_alert(
+            Alert(
+                site_id=site.id,
+                authority_id=auth.id if auth else None,
+                risk_level=calculated["level"],
+                risk_score=calculated["score"],
+                channel="sms",
+                recipient=f"{disp_name} ({phone})",
+                status=res.status,
+                payload=payload,
+            )
+        )
+        await ws_manager.broadcast(
+            "alert",
+            site.id,
+            {
+                "alert_id": row.id,
+                "channel": "sms",
+                "recipient": row.recipient,
+                "status": row.status,
+                "risk_level": row.risk_level,
+            },
+        )
+        sent_alerts.append(
+            {
+                "alert_id": row.id,
+                "recipient": row.recipient,
+                "phone": phone,
+                "distance_km": round(dist_km, 2),
+                "status": row.status,
+                "provider": res.provider,
+                "detail": res.detail,
+            }
+        )
+
+    usb_sms_result = None
+    if body.open_usb_sms and get_settings().DEMO_MODE and targets:
+        usb_res = await send_usb_phone_sms(targets[0][3], preview_sms)
+        usb_sms_result = {"status": usb_res.status, "provider": usb_res.provider, "detail": usb_res.detail}
+
+    first_auth, first_dist = nearest[0]
+    return {
+        "ok": True,
+        "site_id": site.id,
+        "site_name": site.name,
+        "risk_score": calculated["score"],
+        "risk_level": calculated["level"],
+        "nearest_authority": {
+            "id": first_auth.id,
+            "name": first_auth.name,
+            "phone": targets[0][3],
+            "distance_km": round(first_dist, 2),
+        },
+        "alerts_sent": sent_alerts,
+        "sms_preview": preview_sms,
+        "usb_sms_result": usb_sms_result,
+        "impact_estimate": impact,
+    }
+
+
+class DemoTestSimIn(BaseModel):
+    site_id: str = Field(default="site-chitwan-kasara", min_length=2, max_length=100)
+    scenario: str = Field(default="active_fire", max_length=32)
+    camera_conf: float = Field(default=0.82, ge=0.0, le=1.0)
+    temperature_c: float = Field(default=39.5, ge=5.0, le=75.0)
+    humidity_pct: float = Field(default=28.0, ge=5.0, le=100.0)
+    wind_speed_ms: float = Field(default=7.2, ge=0.0, le=45.0)
+    wind_dir_deg: float = Field(default=225.0, ge=0.0, le=360.0)
+    smoke_raw: int = Field(default=520, ge=0, le=1023)
+
+
+@api_router_exhibition.post("/test-simulation")
+async def run_demo_test_simulation(
+    body: DemoTestSimIn,
+    repo: Repository = Depends(get_repo),
+) -> dict:
+    """Demo-only dry-run impact & fire-brigade sizing simulator (never writes fake DB sensors or sends SMS)."""
+    _ensure_demo_mode()
+    site = await repo.get_site(body.site_id)
+    if not site:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Site not found")
+
+    cfg = get_exhibition_thresholds()
+    risk = compute_exhibition_risk(
+        camera_conf=body.camera_conf,
+        camera_confirmed=body.camera_conf >= cfg.camera_confirm_conf,
+        temperature_c=body.temperature_c,
+        humidity_pct=body.humidity_pct,
+        smoke_raw=body.smoke_raw,
+        camera_fresh=True,
+        sensor_fresh=True,
+        thresholds=cfg,
+    )
+    sites = await repo.list_sites()
+    authorities = await repo.list_authorities(active_only=True)
+    sim = simulate_fire_spread(
+        lat=site.lat,
+        lon=site.lon,
+        wind_speed_ms=body.wind_speed_ms,
+        wind_dir_deg=body.wind_dir_deg,
+        humidity_pct=body.humidity_pct,
+        slope_deg=site.slope_deg,
+        sites=sites,
+        authorities=authorities,
+        risk_score=float(risk["score"]),
+    )
+    summary = sim["spread_summary"]
+    brigade = summary["brigade_dispatch"]
+    h60 = summary["horizons"]["60"]
+    econ60 = summary["economic_impact"]["horizon_60m"]
+    nearest = sim["authorities_nearby"][0] if sim["authorities_nearby"] else None
+
+    voice_summary = (
+        f"Fire test alert for {site.name} in {site.district}. "
+        f"{brigade['fire_brigades_needed']} fire brigades and {brigade['firefighters_needed']} firefighters are needed. "
+        f"Projected 60-minute spread is {h60['area_hectares']} hectares, with estimated cost {econ60['formatted_npr']}."
+    )
+
+    return {
+        "simulated": True,
+        "sms_sent": False,
+        "scenario": body.scenario,
+        "site": {
+            "id": site.id,
+            "name": site.name,
+            "district": site.district,
+            "province": site.province,
+            "lat": site.lat,
+            "lon": site.lon,
+            "slope_deg": site.slope_deg,
+        },
+        "inputs": body.model_dump(),
+        "risk": risk,
+        "impact": {
+            "weather_inputs": {
+                "humidity_pct": round(body.humidity_pct, 1),
+                "humidity_source": "test_simulation",
+                "wind_speed_ms": round(body.wind_speed_ms, 1),
+                "wind_dir_deg": round(body.wind_dir_deg, 1),
+                "slope_deg": round(site.slope_deg, 1),
+            },
+            "head_ros_kmh": summary["head_ros_kmh"],
+            "spread_bearing_deg": summary["spread_bearing_deg"],
+            "horizons": summary["horizons"],
+            "economic_impact": summary["economic_impact"],
+            "brigade_dispatch": brigade,
+            "sites_at_risk": sim["sites_at_risk"],
+            "authorities_nearby": sim["authorities_nearby"],
+            "disclaimer": sim["disclaimer"],
+        },
+        "nearest_authority": nearest,
+        "voice_summary": voice_summary,
     }
 
 
@@ -1101,33 +1434,178 @@ SATELLITE_CAM_HTML = """<!doctype html>
   body { font-family: system-ui, sans-serif; background:#020617; color:#f8fafc; margin:0; padding:16px; text-align:center; }
   .cam-wrap { position:relative; width:100%; max-width:440px; min-height:240px; margin:0 auto; border-radius:12px; overflow:hidden; border:2px solid #334155; background:#000; }
   .cam-wrap.fire-border { border-color:#ef4444; box-shadow:0 0 24px rgba(239,68,68,0.45); }
-  video { display:block; width:100%; min-height:240px; height:auto; object-fit:cover; background:#000; }
+  video, #snapImg { display:block; width:100%; min-height:240px; height:auto; object-fit:cover; background:#000; }
+  #snapImg { display:none; }
   #overlay { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
-  button { background:#ea580c; color:#fff; border:none; border-radius:10px; padding:12px 18px; font-size:15px; font-weight:700; margin:8px 4px; cursor:pointer; }
+  button { background:#ea580c; color:#fff; border:none; border-radius:10px; padding:12px 16px; font-size:15px; font-weight:700; margin:8px 4px; cursor:pointer; }
   button.sec { background:#334155; }
-  #status { margin-top:10px; font-size:14px; color:#cbd5e1; }
+  button.alt { background:#0284c7; }
+  #status { margin-top:10px; font-size:14px; color:#cbd5e1; max-width:440px; margin-left:auto; margin-right:auto; line-height:1.4; }
   .fire { color:#f87171 !important; font-weight:700; }
+  .warn { color:#fbbf24 !important; }
+  .test-box { max-width:440px; margin:14px auto 0; background:#0f172a; border:1px solid #334155; border-radius:12px; padding:12px; text-align:left; font-size:13px; }
+  .test-box h3 { margin:0 0 8px; font-size:13px; color:#fbbf24; text-transform:uppercase; letter-spacing:0.05em; }
+  .test-box select { width:100%; background:#1e293b; color:#f8fafc; border:1px solid #475569; border-radius:8px; padding:8px; font-size:13px; margin-bottom:8px; }
+  .test-row { display:flex; align-items:center; gap:8px; margin:6px 0; color:#cbd5e1; font-size:12px; }
+  .modal-bg { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.78); z-index:50; align-items:center; justify-content:center; padding:14px; }
+  .modal-bg.open { display:flex; }
+  .modal-card { width:100%; max-width:430px; background:#0f172a; border:2px solid #ef4444; border-radius:12px; padding:14px; text-align:left; }
+  .modal-img { width:100%; max-height:180px; object-fit:contain; background:#000; border-radius:8px; margin:8px 0; display:none; }
+  .kpis { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:8px 0; }
+  .kpi { background:#1e293b; border:1px solid #334155; border-radius:8px; padding:8px; }
+  .kpi small { color:#94a3b8; display:block; font-size:10px; text-transform:uppercase; }
+  .kpi b { font-size:16px; color:#f8fafc; }
 </style>
 </head>
 <body>
   <h2>FireGuard USB Phone Camera</h2>
   <div id="camWrap" class="cam-wrap">
     <video id="vid" autoplay playsinline muted></video>
+    <img id="snapImg" alt="Captured frame"/>
     <canvas id="overlay"></canvas>
   </div>
   <button id="toggleBtn" onclick="toggleCam()">Start Satellite Feed</button>
   <button class="sec" onclick="flipCam()">Flip Camera</button>
+  <button class="alt" onclick="document.getElementById('nativeCam').click()">Take Photo (Fallback)</button>
+  <input id="nativeCam" type="file" accept="image/*" capture="environment" style="display:none;" onchange="sendNativePhoto(this)"/>
   <div id="status">Tap Start to stream camera frames every 2s to Laptop YOLOv8 AI over USB.</div>
+
+  <div class="test-box">
+    <h3>Live Stream Test Option (No SMS)</h3>
+    <select id="testSite">
+      <option value="site-chitwan-kasara">Chitwan National Park - Kasara (Chitwan)</option>
+      <option value="site-chitwan-sauraha">Chitwan Buffer Zone - Sauraha (Chitwan)</option>
+      <option value="site-bardiya-thakurdwara">Bardiya National Park - Thakurdwara (Bardiya)</option>
+      <option value="site-parsa-amlekhganj">Parsa National Park - Amlekhganj (Bara)</option>
+      <option value="site-shivapuri-panimuhan">Shivapuri Nagarjun - Panimuhan (Kathmandu)</option>
+    </select>
+    <label class="test-row"><input id="autoTestPop" type="checkbox"/> Auto popup Brigades &amp; Cost with sound on flame</label>
+    <label class="test-row"><input id="allowOptSms" type="checkbox"/> Enable optional SMS button (OFF for test)</label>
+    <button style="width:100%;background:#d97706;margin:6px 0 0;" onclick="runMobileStreamTest()">Test Current Stream Frame (Popup + Sound)</button>
+  </div>
+
+  <div id="testModal" class="modal-bg">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <b style="color:#f87171;">FIRE BRIGADE &amp; COST TEST (NO SMS)</b>
+        <button class="sec" style="padding:6px 10px;margin:0;" onclick="closeTestModal()">Close</button>
+      </div>
+      <div id="mSite" style="font-size:12px;color:#cbd5e1;margin-top:4px;"></div>
+      <img id="mImg" class="modal-img" alt="Stream test frame"/>
+      <div class="kpis">
+        <div class="kpi"><small>Fire Brigades Needed</small><b id="mBrigades">--</b></div>
+        <div class="kpi"><small>Est. Cost (60m)</small><b id="mCost">--</b></div>
+        <div class="kpi"><small>60m Spread Area</small><b id="mArea">--</b></div>
+        <div class="kpi"><small>SMS Status</small><b style="color:#34d399;">NOT SENT (TEST)</b></div>
+      </div>
+      <div id="mMsg" style="font-size:12px;color:#e2e8f0;line-height:1.35;"></div>
+      <div id="mOptSmsWrap" style="display:none;margin-top:8px;">
+        <button style="width:100%;background:#dc2626;margin:0;" onclick="sendOptionalSmsFromPhone()">Send Optional SMS Now</button>
+      </div>
+    </div>
+  </div>
   <canvas id="cvs" width="480" height="360" style="display:none;"></canvas>
 <script>
 const params = new URLSearchParams(location.search);
 const siteId = params.get('site_id') || 'site-chitwan-kasara';
+document.getElementById('testSite').value = siteId;
 let facing = 'environment';
 let timer = null;
 let activeStream = null;
 let inFlight = false;
 let framesSent = 0;
 let wasStreaming = false;
+let lastConf = 0.85;
+let lastTestSnapDataUrl = '';
+let lastPhonePopupAt = 0;
+
+function playMobileBeepAndVoice(text) {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) {
+      const ctx = new Ctx();
+      [880, 660, 880].forEach((f, i) => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0.18, ctx.currentTime + i * 0.14);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(ctx.currentTime + i * 0.14);
+        o.stop(ctx.currentTime + i * 0.14 + 0.12);
+      });
+    }
+  } catch (_) {}
+  try {
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+    }
+  } catch (_) {}
+}
+
+function closeTestModal() {
+  document.getElementById('testModal').classList.remove('open');
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+}
+
+async function runMobileStreamTest(confOverride) {
+  const chosenSite = document.getElementById('testSite').value || siteId;
+  const v = document.getElementById('vid');
+  const snap = document.getElementById('snapImg');
+  let imgUrl = lastTestSnapDataUrl;
+  if (v && v.videoWidth && v.style.display !== 'none') {
+    const sc = document.getElementById('cvs');
+    sc.width = 480;
+    sc.height = Math.max(240, Math.round((480 * v.videoHeight) / v.videoWidth));
+    sc.getContext('2d').drawImage(v, 0, 0, sc.width, sc.height);
+    imgUrl = sc.toDataURL('image/jpeg', 0.8);
+  } else if (snap && snap.style.display === 'block' && snap.src) {
+    imgUrl = snap.src;
+  }
+
+  try {
+    const r = await fetch('/api/v1/exhibition/test-simulation', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        site_id: chosenSite,
+        scenario: 'active_fire',
+        camera_conf: confOverride || Math.max(0.55, lastConf || 0.85),
+        temperature_c: 39.5,
+        humidity_pct: 28.0,
+        wind_speed_ms: 7.2,
+        smoke_raw: 520,
+      }),
+    });
+    const d = await r.json();
+    const bd = (d.impact && d.impact.brigade_dispatch) || {};
+    const h60 = (d.impact && d.impact.horizons && d.impact.horizons['60']) || {};
+    const ec = (d.impact && d.impact.economic_impact && d.impact.economic_impact.horizon_60m) || {};
+    document.getElementById('mSite').textContent = `${d.site.name} (${d.site.district}) • Risk ${d.risk.score}/100`;
+    document.getElementById('mBrigades').textContent = `${bd.fire_brigades_needed || 1} Units (${bd.firefighters_needed || 6} Crew)`;
+    document.getElementById('mCost').textContent = ec.formatted_npr || '--';
+    document.getElementById('mArea').textContent = `${h60.area_hectares || 0} ha (${h60.head_km || 0} km)`;
+    document.getElementById('mMsg').textContent = d.voice_summary || '';
+    const mImg = document.getElementById('mImg');
+    if (imgUrl) { mImg.src = imgUrl; mImg.style.display = 'block'; }
+    else { mImg.style.display = 'none'; }
+    document.getElementById('mOptSmsWrap').style.display = document.getElementById('allowOptSms').checked ? 'block' : 'none';
+    document.getElementById('testModal').classList.add('open');
+    playMobileBeepAndVoice(d.voice_summary || 'Fire test alert');
+  } catch (e) {
+    document.getElementById('status').textContent = 'Test error: ' + (e.message || e);
+  }
+}
+
+async function sendOptionalSmsFromPhone() {
+  const chosenSite = document.getElementById('testSite').value || siteId;
+  await fetch('/api/v1/exhibition/notify-nearest-authority', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({site_id: chosenSite, open_usb_sms: true}),
+  });
+  document.getElementById('mMsg').textContent += ' [Optional SMS dispatched]';
+}
 
 function clearOverlay() {
   const ov = document.getElementById('overlay');
@@ -1138,9 +1616,11 @@ function clearOverlay() {
 
 function drawDetections(boxes, fw, fh, confirmed, isRealFire) {
   const v = document.getElementById('vid');
+  const snap = document.getElementById('snapImg');
+  const target = snap.style.display === 'block' ? snap : v;
   const ov = document.getElementById('overlay');
   const wrap = document.getElementById('camWrap');
-  const rect = v.getBoundingClientRect();
+  const rect = target.getBoundingClientRect();
   ov.width = Math.max(1, Math.round(rect.width || 440));
   ov.height = Math.max(1, Math.round(rect.height || 330));
   const ctx = ov.getContext('2d');
@@ -1241,22 +1721,69 @@ async function openCameraStream(mode) {
 
 async function startCam() {
   stopCam();
+  const el = document.getElementById('status');
+  const v = document.getElementById('vid');
+  const snap = document.getElementById('snapImg');
+  snap.style.display = 'none';
+  v.style.display = 'block';
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    el.className = 'warn';
+    el.textContent = `Live stream unavailable on ${location.origin} (requires HTTPS or USB http://localhost:8000 in Chrome). Tap "Take Photo (Fallback)" above — it opens your phone camera directly!`;
+    return;
+  }
+
   try {
     activeStream = await openCameraStream(facing);
-    const vid = document.getElementById('vid');
-    vid.srcObject = activeStream;
-    vid.onloadedmetadata = () => {
-      vid.play().catch(() => {});
+    v.srcObject = activeStream;
+    v.onloadedmetadata = () => {
+      v.play().catch(() => {});
     };
-    await vid.play().catch(() => {});
+    await v.play().catch(() => {});
     framesSent = 0;
     wasStreaming = true;
     document.getElementById('toggleBtn').textContent = 'Stop Feed';
-    document.getElementById('status').textContent = `Streaming (${facing}) to ${siteId}...`;
+    el.className = '';
+    el.textContent = `Streaming (${facing}) to ${siteId}...`;
     timer = setInterval(captureAndSend, 2000);
     setTimeout(captureAndSend, 350);
   } catch (err) {
-    document.getElementById('status').textContent = 'Camera error: ' + (err.message || err);
+    el.className = 'warn';
+    const msg = (err && (err.message || err.name)) || String(err);
+    if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError' || /denied|permission/i.test(msg))) {
+      el.textContent = 'Camera blocked without prompt: Open this URL in Google Chrome (not built-in browser) over USB http://localhost:8000, tap the lock/tune icon in Chrome address bar → Permissions → Camera → Allow (and enable Camera for Chrome in Android Settings → Apps), OR tap "Take Photo (Fallback)".';
+    } else {
+      el.textContent = 'Camera error: ' + msg;
+    }
+  }
+}
+
+async function sendNativePhoto(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  const el = document.getElementById('status');
+  const snap = document.getElementById('snapImg');
+  const v = document.getElementById('vid');
+  v.style.display = 'none';
+  snap.style.display = 'block';
+  snap.src = URL.createObjectURL(file);
+  el.className = '';
+  el.textContent = 'Uploading phone photo to YOLOv8...';
+  const fd = new FormData();
+  fd.append('site_id', siteId);
+  fd.append('camera_id', 'usb-mobile-camera');
+  fd.append('file', file, file.name || 'phone-cam.jpg');
+  try {
+    const r = await fetch('/api/v1/detect', {method:'POST', body: fd});
+    const j = await r.json();
+    drawDetections(j.boxes || [], j.frame_width || 480, j.frame_height || 360, j.confirmed, j.is_real_fire);
+    const pct = ((j.confidence || 0) * 100).toFixed(1);
+    el.textContent = `${j.prediction || 'SCANNED'} | ${pct}% | confirmed=${j.confirmed} | ${j.provider || 'ai'}`;
+    el.className = j.confirmed || j.is_real_fire ? 'fire' : '';
+  } catch (e) {
+    el.textContent = 'Upload failed: ' + (e.message || e);
+  } finally {
+    input.value = '';
   }
 }
 
@@ -1305,11 +1832,19 @@ async function captureAndSend() {
       }
       const j = await r.json();
       framesSent += 1;
+      lastConf = Number(j.confidence || 0);
+      lastTestSnapDataUrl = c.toDataURL('image/jpeg', 0.8);
       drawDetections(j.boxes || [], j.frame_width || c.width, j.frame_height || c.height, j.confirmed, j.is_real_fire);
       const el = document.getElementById('status');
       const pct = ((j.confidence || 0) * 100).toFixed(1);
       el.textContent = `#${framesSent} ${j.prediction || 'SCANNED'} | ${pct}% | confirmed=${j.confirmed} | ${j.provider || 'ai'}`;
       el.className = j.confirmed || j.is_real_fire ? 'fire' : '';
+      if (document.getElementById('autoTestPop').checked && (j.confirmed || j.is_real_fire || j.prediction === 'SUSPECTED_FIRE')) {
+        if (Date.now() - lastPhonePopupAt > 12000) {
+          lastPhonePopupAt = Date.now();
+          runMobileStreamTest(lastConf);
+        }
+      }
     } catch (e) {
       document.getElementById('status').textContent = 'Upload failed: ' + (e.message || e);
     } finally {

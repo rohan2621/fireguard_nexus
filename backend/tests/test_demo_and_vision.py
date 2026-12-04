@@ -518,3 +518,83 @@ def test_exhibition_camera_reset(client):
     assert cam["has_reading"] is False
     assert cam["has_frame"] is False
     assert cam["prediction"] == "NO_DATA"
+
+
+@pytest.mark.asyncio
+async def test_serial_persist_reading_updates_device_and_readings(client):
+    from app.services.serial_bridge import SerialBridgeManager
+
+    mgr = SerialBridgeManager()
+    await mgr._persist_reading(
+        {
+            "device_id": "arduino-uno-exhibition",
+            "dht_ok": True,
+            "temperature_c": 31.4,
+            "humidity_pct": 48.0,
+            "smoke_raw": 142,
+            "wind_speed_ms": 0.0,
+        }
+    )
+
+    readings = client.get("/api/v1/exhibition/readings?site_id=site-chitwan-kasara")
+    assert readings.status_code == 200
+    body = readings.json()
+    assert body["thermometer"]["has_reading"] is True
+    assert body["thermometer"]["temperature_c"] == 31.4
+    assert body["thermometer"]["humidity_pct"] == 48.0
+    assert body["smoke_detector"]["has_reading"] is True
+    assert body["smoke_detector"]["smoke_raw"] == 142
+
+
+def test_exhibition_impact_estimate_and_notify_nearest_authority(client):
+    wildfire = Path("data/test_images/real_wildfire.jpg")
+    img_bytes = wildfire.read_bytes() if wildfire.exists() else _make_orange_fire_image()
+    det = client.post(
+        "/api/v1/detect",
+        data={"site_id": "site-chitwan-kasara", "camera_id": "usb-mobile"},
+        files={"file": ("wildfire.jpg", img_bytes, "image/jpeg")},
+    )
+    assert det.status_code == 200
+
+    readings = client.get("/api/v1/exhibition/readings?site_id=site-chitwan-kasara")
+    assert readings.status_code == 200
+    body = readings.json()
+    impact = body.get("impact_estimate")
+    assert impact is not None
+    assert impact["horizons"]["60"]["area_hectares"] > 0
+    assert impact["horizons"]["120"]["area_hectares"] > impact["horizons"]["60"]["area_hectares"]
+    assert impact["economic_impact"]["horizon_60m"]["total_npr"] > 0
+
+    notify = client.post(
+        "/api/v1/exhibition/notify-nearest-authority",
+        json={"site_id": "site-chitwan-kasara", "open_usb_sms": False},
+    )
+    assert notify.status_code == 200
+    nb = notify.json()
+    assert nb["ok"] is True
+    assert nb["nearest_authority"]["distance_km"] >= 0
+    assert len(nb["alerts_sent"]) >= 1
+    assert "FIREGUARD ALERT" in nb["sms_preview"]
+    assert len(nb["sms_preview"]) <= 160
+
+
+def test_demo_test_simulation_brigade_cost_without_sms(client):
+    res = client.post(
+        "/api/v1/exhibition/test-simulation",
+        json={
+            "site_id": "site-bardiya-thakurdwara",
+            "scenario": "extreme_wildfire",
+            "camera_conf": 0.92,
+            "temperature_c": 44.0,
+            "humidity_pct": 20.0,
+            "wind_speed_ms": 11.0,
+            "smoke_raw": 750,
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["simulated"] is True
+    assert body["sms_sent"] is False
+    assert body["impact"]["brigade_dispatch"]["fire_brigades_needed"] >= 1
+    assert body["impact"]["economic_impact"]["horizon_60m"]["total_npr"] > 0
+    assert "fire brigades" in body["voice_summary"]

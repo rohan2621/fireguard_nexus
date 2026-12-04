@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Radio, RefreshCw, Thermometer, Usb } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { ArrowRight, Radio, RefreshCw, Thermometer, Usb } from "lucide-react";
 import { apiClient } from "@/api/client";
 import type { ExhibitionReadings, SerialBridgeStatus } from "@/api/types";
 import { useAppStore } from "@/store/useAppStore";
@@ -7,13 +7,35 @@ import { useAppStore } from "@/store/useAppStore";
 interface Props {
   readings?: ExhibitionReadings;
   serialStatus?: SerialBridgeStatus;
+  autoFlowEnabled?: boolean;
+  guidedActive?: boolean;
+  onAdvanceToSmoke?: (reason: string) => void;
   onRefreshAll: () => void;
 }
 
-export function DemoThermometerPage({ readings, serialStatus, onRefreshAll }: Props) {
+export function DemoThermometerPage({
+  readings,
+  serialStatus,
+  autoFlowEnabled = false,
+  guidedActive = false,
+  onAdvanceToSmoke,
+  onRefreshAll,
+}: Props) {
   const addToast = useAppStore((s) => s.addToast);
   const therm = readings?.thermometer;
   const hasReading = Boolean(therm?.has_reading && therm.temperature_c !== null);
+
+  useEffect(() => {
+    if (!guidedActive || !autoFlowEnabled || !onAdvanceToSmoke) return;
+    const t = window.setTimeout(() => {
+      const label =
+        therm?.temperature_c != null
+          ? `Thermometer read ${therm.temperature_c.toFixed(1)}°C (${therm.humidity_pct?.toFixed(0) ?? "--"}% RH)`
+          : "Thermometer checked";
+      onAdvanceToSmoke(`${label} — advancing to MQ-2 Smoke Detector...`);
+    }, 2000);
+    return () => window.clearTimeout(t);
+  }, [guidedActive, autoFlowEnabled, onAdvanceToSmoke, therm?.temperature_c, therm?.humidity_pct]);
 
   const [selectedPort, setSelectedPort] = useState("");
   const [baud, setBaud] = useState(9600);
@@ -161,6 +183,22 @@ export function DemoThermometerPage({ readings, serialStatus, onRefreshAll }: Pr
             {therm?.has_reading ? (therm.sensor_fresh ? " • FRESH" : " • STALE") : ""}
           </span>
         </div>
+
+        {onAdvanceToSmoke && (
+          <div className="flex items-center justify-between pt-1">
+            <span className="text-[11px] font-mono-num text-fgmuted">
+              {guidedActive && autoFlowEnabled ? "Auto-advancing to Smoke Detector..." : "Step 2 of 4"}
+            </span>
+            <button
+              type="button"
+              onClick={() => onAdvanceToSmoke("Proceeding to Smoke Detector check...")}
+              className="inline-flex items-center gap-1.5 rounded-[3px] border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/20"
+            >
+              Next: 3. Smoke Detector
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Right Column: Arduino Serial COM Connection + Optional Sensor Submission */}
@@ -240,6 +278,13 @@ export function DemoThermometerPage({ readings, serialStatus, onRefreshAll }: Pr
               </b>{" "}
               • Packets: {serialStatus?.packets_received ?? 0}
             </div>
+            {serialStatus?.connected &&
+              serialStatus.last_reading &&
+              serialStatus.last_reading.dht_ok === false && (
+                <div className="text-amber-400">
+                  Arduino packets arriving (MQ-2={String(serialStatus.last_reading.smoke_raw ?? "--")}), but DHT11 read returned NaN (`dht_ok: false`). Check DHT11 DATA → D2, 5V, GND wiring.
+                </div>
+              )}
             {serialStatus?.last_error && <div className="text-amber-400">{serialStatus.last_error}</div>}
           </div>
         </div>

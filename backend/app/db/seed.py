@@ -45,8 +45,9 @@ SEED_SITES = [
     ("site-sagarmatha-namche", "Sagarmatha Buffer - Namche Pine", "Solukhumbu", "Koshi", 27.8069, 86.7140, 3440.0, 35.0, "satellite"),
 ]
 
-# 16 placeholder authorities across Nepal with clearly fake numbers (+977-98000000XX)
+# Placeholder authorities across Nepal + main authority contact
 SEED_AUTHORITIES = [
+    ("Joel (Main Authority)", "forest_office", "+9779707189675", 27.5535, 84.3364, "Chitwan"),
     ("Division Forest Office Chitwan", "forest_office", "+977-9800000001", 27.6833, 84.4333, "Chitwan"),
     ("Bharatpur Fire Station", "fire_station", "+977-9800000002", 27.6780, 84.4350, "Chitwan"),
     ("Parsa National Park HQ", "forest_office", "+977-9800000003", 27.2780, 84.9910, "Bara"),
@@ -175,7 +176,7 @@ async def seed_database(session: AsyncSession) -> None:
             )
         )
 
-    # 4. 16 Authorities
+    # 4. Authorities (idempotently ensure main authority Joel exists even in pre-seeded DBs)
     auth_count = (await session.execute(select(func.count(Authority.id)))).scalar_one()
     if auth_count == 0:
         for name, atype, phone, lat, lon, district in SEED_AUTHORITIES:
@@ -187,6 +188,22 @@ async def seed_database(session: AsyncSession) -> None:
                     lat=lat,
                     lon=lon,
                     district=district,
+                    active=True,
+                )
+            )
+    else:
+        joel = (
+            await session.execute(select(Authority).where(Authority.phone == "+9779707189675"))
+        ).scalar_one_or_none()
+        if joel is None:
+            session.add(
+                Authority(
+                    name="Joel (Main Authority)",
+                    type="forest_office",
+                    phone="+9779707189675",
+                    lat=27.5535,
+                    lon=84.3364,
+                    district="Chitwan",
                     active=True,
                 )
             )

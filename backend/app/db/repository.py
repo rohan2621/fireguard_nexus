@@ -49,6 +49,9 @@ class Repository(ABC):
     async def create_device(self, device: Device) -> Device: ...
 
     @abstractmethod
+    async def update_device(self, device: Device) -> Device: ...
+
+    @abstractmethod
     async def add_telemetry(self, row: Telemetry) -> Telemetry: ...
 
     @abstractmethod
@@ -144,6 +147,11 @@ class SQLAlchemyRepository(Repository):
 
     async def create_device(self, device: Device) -> Device:
         self.session.add(device)
+        await self.session.commit()
+        await self.session.refresh(device)
+        return device
+
+    async def update_device(self, device: Device) -> Device:
         await self.session.commit()
         await self.session.refresh(device)
         return device

@@ -116,6 +116,7 @@ export const INITIAL_MOCK_DEVICES: Device[] = [
 ];
 
 export const INITIAL_MOCK_AUTHORITIES: Authority[] = [
+  { id: 17, name: "Joel (Main Authority)", type: "forest_office", phone: "+9779707189675", lat: 27.5535, lon: 84.3364, district: "Chitwan", active: true },
   { id: 1, name: "Division Forest Office Chitwan", type: "forest_office", phone: "+977-9800000001", lat: 27.6833, lon: 84.4333, district: "Chitwan", active: true },
   { id: 2, name: "Bharatpur Fire Station", type: "fire_station", phone: "+977-9800000002", lat: 27.678, lon: 84.435, district: "Chitwan", active: true },
   { id: 3, name: "Parsa National Park HQ", type: "forest_office", phone: "+977-9800000003", lat: 27.278, lon: 84.991, district: "Bara", active: true },

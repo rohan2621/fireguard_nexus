@@ -214,7 +214,8 @@ class SerialBridgeManager:
                 self.last_reading = parsed
                 self.last_error = None
                 if self._loop is not None and self._loop.is_running():
-                    asyncio.run_coroutine_threadsafe(self._persist_reading(parsed), self._loop)
+                    fut = asyncio.run_coroutine_threadsafe(self._persist_reading(parsed), self._loop)
+                    fut.add_done_callback(self._on_persist_done)
             except Exception as exc:
                 if not self._stop_event.is_set():
                     self.last_error = f"Serial connection lost: {exc}"
@@ -227,6 +228,15 @@ class SerialBridgeManager:
             except Exception:
                 pass
             self._serial = None
+
+    def _on_persist_done(self, fut: asyncio.Future) -> None:  # type: ignore[type-arg]
+        try:
+            exc = fut.exception()
+        except Exception:
+            return
+        if exc is not None:
+            self.last_error = f"Persist reading failed: {exc}"
+            logger.error("Arduino telemetry persistence failed", extra={"extra_data": {"error": str(exc)}})
 
     async def _persist_reading(self, parsed: Dict[str, Any]) -> None:
         """Persist validated Arduino reading cleanly in DB + smoke cache + WebSocket."""

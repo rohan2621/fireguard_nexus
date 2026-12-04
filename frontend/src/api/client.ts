@@ -736,6 +736,45 @@ class ApiClient {
       method: "POST",
     });
   }
+
+  async notifyNearestAuthority(input: {
+    site_id?: string;
+    custom_phone?: string;
+    open_usb_sms?: boolean;
+  }): Promise<import("./types").NotifyNearestAuthorityResult> {
+    return this.request("/exhibition/notify-nearest-authority", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async runDemoTestSimulation(input: {
+    site_id: string;
+    scenario?: string;
+    camera_conf?: number;
+    temperature_c?: number;
+    humidity_pct?: number;
+    wind_speed_ms?: number;
+    wind_dir_deg?: number;
+    smoke_raw?: number;
+  }): Promise<import("./types").DemoTestSimResult> {
+    return this.request("/exhibition/test-simulation", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+  }
+
+  async speakDemoVoice(script: string, voiceId = "af_sarah"): Promise<Blob> {
+    const resp = await fetch(`${API_BASE_URL}/api/v1/exhibition/voice/speak`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ script, voice_id: voiceId, speed: 1.04 }),
+    });
+    if (!resp.ok) {
+      throw new Error(`TTS failed (${resp.status})`);
+    }
+    return resp.blob();
+  }
 }
 
 export const apiClient = new ApiClient();
